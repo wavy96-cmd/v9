@@ -300,6 +300,7 @@ import {
   extractMvuStateFromText,
   getMvuEligibility,
   mergeMvuSnapshotPreservingHistory,
+  resolveLatestDynamicStatusFromMvu,
   resolveMvuSnapshotForPage,
   sanitizeTurnsMvuSnapshots,
   seedInitialMvuFromWorldSetup,
@@ -472,6 +473,8 @@ import {
   prepareChatImageFile,
 } from './utils/chatImageUpload';
 import {
+  buildFriendlyFullBackupFileName,
+  buildFriendlySaveFileName,
   finalizeExportDownloadStats,
   formatExportBannerMessage,
   optimizeSavePayloadForExport,
@@ -10999,6 +11002,16 @@ export default function App() {
       keepLatestPages: ATTACHED_IMAGE_RETENTION_PAGES,
       releaseMedia: false,
     }).turns;
+    const latestSlotStatus = resolveLatestDynamicStatusFromMvu({
+      turns: prunedSlotTurns,
+      pageIndex: Math.min(
+        cur.currentPage,
+        Math.max(0, prunedSlotTurns.length - 1),
+      ),
+      world: cur.world,
+      player: cur.player,
+      memory: compactedMemory,
+    });
     const slot = {
       id: `slot_${Date.now()}`,
       name: `${cur.player.name || 'Slot'} (${prunedSlotTurns.length} lượt)`,
@@ -11013,6 +11026,9 @@ export default function App() {
       companionSnapshot: storyComp ? deepCloneSafe(storyComp) : null,
       context: { ...cur.context },
       tawaPreset: deepCloneSafe(cur.tawaPreset),
+      ...(latestSlotStatus.label
+        ? { latestStatusLabel: latestSlotStatus.label }
+        : {}),
     };
     const nextState: ArkState = {
       ...cur,
@@ -11108,14 +11124,16 @@ export default function App() {
         turns: hydratedTurns,
         savedState: { turns: hydratedTurns },
       };
-      const safeName = String(payload.player?.name || 'Ark_Lite').replace(
-        /[^a-zA-Z0-9_\-À-ɏḀ-ỿ]+/g,
-        '_',
-      );
+      const fileName = buildFriendlySaveFileName({
+        world: exportWorld,
+        player: exportPlayer,
+        slotName: target?.name,
+        currentPageIndex: target ? null : cur.currentPage,
+        totalTurns: hydratedTurns.length,
+      });
 
       let stats: SaveExportStats;
       if (mode === 'optimized') {
-        const fileName = `ARK_save_${safeName}_lite.json`;
         const optimized = await optimizeSavePayloadForExport(
           payload,
           'save',
@@ -11128,7 +11146,6 @@ export default function App() {
         );
         stats = finalizeExportDownloadStats(optimized.stats, downloadedBytes);
       } else {
-        const fileName = `ARK_save_${safeName}.json`;
         const finalBytes = triggerDownloadJson(fileName, payload);
         stats = {
           mode: 'full',
@@ -11224,12 +11241,7 @@ export default function App() {
           );
         }
         const now = new Date();
-        const pad2 = (n: number) => String(n).padStart(2, '0');
-        const stamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}_${pad2(now.getHours())}-${pad2(now.getMinutes())}`;
-        const safeWorld = String(cur.world?.name || cur.player?.name || 'ArkLite')
-          .trim()
-          .replace(/[^a-zA-Z0-9_\-À-ɏḀ-ỿ]+/g, '_')
-          .slice(0, 32);
+        const fileName = buildFriendlyFullBackupFileName(now);
 
         const backupPayload = {
           exportedAt: now.toISOString(),
@@ -11257,7 +11269,6 @@ export default function App() {
 
         let stats: SaveExportStats;
         if (mode === 'optimized') {
-          const fileName = `ARK_backup_${safeWorld || 'session'}_${stamp}_lite.json`;
           const optimized = await optimizeSavePayloadForExport(
             backupPayload,
             'backup',
@@ -11270,7 +11281,6 @@ export default function App() {
           );
           stats = finalizeExportDownloadStats(optimized.stats, downloadedBytes);
         } else {
-          const fileName = `ARK_backup_${safeWorld || 'session'}_${stamp}.json`;
           const finalBytes = triggerDownloadJson(fileName, backupPayload);
           stats = {
             mode: 'full',
@@ -12815,9 +12825,23 @@ export default function App() {
                 : 0)
             }
             cultivationSummary={
-              state.memory?.cultivation?.enabled
-                ? getCultivationDisplayInfo(state.memory.cultivation).compactLabel
-                : undefined
+              (() => {
+                const liveStatus = resolveLatestDynamicStatusFromMvu({
+                  turns: state.turns,
+                  pageIndex: state.currentPage,
+                  world: state.world,
+                  player: state.player,
+                  memory: state.memory,
+                });
+                if (liveStatus.source === 'mvu' && liveStatus.label) {
+                  return liveStatus.label;
+                }
+                if (state.memory?.cultivation?.enabled) {
+                  return getCultivationDisplayInfo(state.memory.cultivation)
+                    .compactLabel;
+                }
+                return liveStatus.label || undefined;
+              })()
             }
             autoSaveStatus={autoSaveStatus}
             storageHealth={storageHealth}
@@ -13785,9 +13809,18 @@ export default function App() {
                     },
                     { disableOffGenreCustomModules: true },
                   );
+                  const refreshedSlotStatus = resolveLatestDynamicStatusFromMvu({
+                    turns: loadedTurns,
+                    world: nextWorld,
+                    player: nextPlayer,
+                    memory: nextMemory,
+                    cachedStatusLabel: s.latestStatusLabel,
+                  });
                   const nextSlotsAfterLoad =
                     sanitizedSlotTurns.changed ||
-                    filteredSlotLorebook.length !== (s.world?.lorebook?.length || 0)
+                    filteredSlotLorebook.length !== (s.world?.lorebook?.length || 0) ||
+                    (refreshedSlotStatus.label &&
+                      refreshedSlotStatus.label !== s.latestStatusLabel)
                       ? prev.slots.map((slotItem, slotIdx) =>
                           slotIdx === idx
                             ? {
@@ -13795,6 +13828,9 @@ export default function App() {
                                 world: nextWorld,
                                 turns: loadedTurns,
                                 tawaPreset: loadedSlotStyleSync.preset,
+                                ...(refreshedSlotStatus.label
+                                  ? { latestStatusLabel: refreshedSlotStatus.label }
+                                  : {}),
                                 savedAt: new Date().toISOString(),
                               }
                             : slotItem,

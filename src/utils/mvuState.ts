@@ -5,6 +5,7 @@ import type {
   CharacterStateSnapshot,
   CompanionNpc,
   MemoryEntry,
+  MemoryManagerConfig,
   MvuDestinyProfile,
   MvuEquipmentLoadout,
   MvuEquipmentSlotKey,
@@ -58,6 +59,10 @@ import type {
   WorldSetupPayload,
 } from '../types/ark';
 import { getStoryBoundCompanionFromState } from './storage';
+import {
+  getCultivationDisplayInfo,
+  normalizeCultivationProfile,
+} from './cultivation';
 import { repairTruncatedJson } from './saveParser';
 import { SLOW_CULTIVATION_RULE_TAG_BLOCK } from './worldPresets';
 import {
@@ -15434,6 +15439,320 @@ function syncPreservedEidolonGearIntoSnapshot(
     eidolonVrmmo: lockedMeta,
     ...(invChanged ? { inventory: nextTopInventory } : {}),
   };
+}
+
+export interface DynamicSlotStatusResult {
+  label: string;
+  source: 'mvu' | 'cached' | 'cultivation' | 'profile' | 'none';
+}
+
+const MVU_STATUS_PLACEHOLDER_RE =
+  /^(?:—+|-+|–+|n\/?a|none|null|undefined|khong\s*co|khong\s*ro|chua\s*ro|chua\s*cap\s*nhat|chua\s*xac\s*dinh|khuyet|mac\s*dinh|binh\s*thuong)$/i;
+
+function cleanDynamicStatusText(
+  raw?: string | number | null,
+  maxLen = 56,
+): string {
+  if (raw === null || raw === undefined) return '';
+  const text = String(raw)
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!text) return '';
+  const norm = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .trim();
+  if (!norm || MVU_STATUS_PLACEHOLDER_RE.test(norm)) return '';
+  return text.length > maxLen ? `${text.slice(0, maxLen - 1).trim()}…` : text;
+}
+
+function joinDynamicStatusParts(
+  parts: Array<string | null | undefined>,
+  maxLen = 56,
+): string {
+  const cleaned: string[] = [];
+  for (const part of parts) {
+    const val = cleanDynamicStatusText(part, maxLen);
+    if (!val) continue;
+    const normVal = val.toLowerCase();
+    if (cleaned.some((existing) => existing.toLowerCase().includes(normVal))) {
+      continue;
+    }
+    cleaned.push(val);
+  }
+  if (!cleaned.length) return '';
+  return cleanDynamicStatusText(cleaned.join(' · '), maxLen);
+}
+
+/**
+ * Trích xuất cảnh giới / tu vi / cấp độ / chức danh / thân phận hiện tại
+ * trực tiếp từ bảng trạng thái động `mvu_state` (MvuSnapshot).
+ */
+export function extractDynamicStatusFromMvuSnapshot(
+  snapshot: MvuSnapshot | null | undefined,
+  world?: Partial<WorldInfo> | null,
+): string {
+  if (!snapshot) return '';
+  const genre = world?.genre;
+
+  // 1. Các thế giới có cấu trúc cảnh giới / cấp bậc chuyên biệt trong mvu_state
+  if (snapshot.huangTianHouThu?.protagonist) {
+    const realm = cleanDynamicStatusText(
+      snapshot.huangTianHouThu.protagonist.realm,
+    );
+    if (realm) return realm;
+  }
+
+  if (snapshot.douluo) {
+    const rankNum =
+      typeof snapshot.douluo.soulPowerRank === 'number' &&
+      snapshot.douluo.soulPowerRank > 0
+        ? `Cấp ${snapshot.douluo.soulPowerRank}`
+        : '';
+    const douluoLabel = joinDynamicStatusParts([
+      snapshot.douluo.rankTitle,
+      rankNum,
+    ]);
+    if (douluoLabel) return douluoLabel;
+  }
+
+  if (snapshot.eidolonVrmmo) {
+    const lv =
+      typeof snapshot.eidolonVrmmo.level === 'number' &&
+      snapshot.eidolonVrmmo.level > 0
+        ? `Lv.${snapshot.eidolonVrmmo.level}`
+        : '';
+    const eidolonLabel = joinDynamicStatusParts([
+      lv,
+      snapshot.eidolonVrmmo.currentClass,
+    ]);
+    if (eidolonLabel) return eidolonLabel;
+  }
+
+  if (snapshot.beastTamer) {
+    const btLabel = joinDynamicStatusParts([
+      snapshot.beastTamer.rank,
+      snapshot.beastTamer.profession,
+    ]);
+    if (btLabel) return btLabel;
+  }
+
+  if (snapshot.sandboxGod) {
+    const sgRealm = cleanDynamicStatusText(snapshot.sandboxGod.hostRealm);
+    if (sgRealm) return sgRealm;
+  }
+
+  if (snapshot.hunter) {
+    const hunterLabel = joinDynamicStatusParts([
+      snapshot.hunter.rank,
+      snapshot.hunter.roleTitle || snapshot.hunter.codename,
+    ]);
+    if (hunterLabel) return hunterLabel;
+  }
+
+  if (snapshot.court) {
+    const courtLabel = cleanDynamicStatusText(
+      snapshot.court.rankTitle || snapshot.court.rankGrade,
+    );
+    if (courtLabel) return courtLabel;
+  }
+
+  if (snapshot.hongKong) {
+    const hkLabel = joinDynamicStatusParts([
+      snapshot.hongKong.rank,
+      snapshot.hongKong.societyName,
+    ]);
+    if (hkLabel) return hkLabel;
+  }
+
+  if (snapshot.apocalypse) {
+    const apoLabel = cleanDynamicStatusText(snapshot.apocalypse.evolutionTier);
+    if (apoLabel) return apoLabel;
+  }
+
+  if (snapshot.football) {
+    const ovr =
+      typeof snapshot.football.ovr === 'number' && snapshot.football.ovr > 0
+        ? `OVR ${snapshot.football.ovr}`
+        : '';
+    const fbLabel = joinDynamicStatusParts([
+      ovr,
+      snapshot.football.position,
+      snapshot.football.club,
+    ]);
+    if (fbLabel) return fbLabel;
+  }
+
+  if (snapshot.esports) {
+    const esLabel =
+      cleanDynamicStatusText(snapshot.esports.rankTier) ||
+      joinDynamicStatusParts([snapshot.esports.role, snapshot.esports.teamName]);
+    if (esLabel) return esLabel;
+  }
+
+  if (snapshot.showbiz) {
+    const sbLabel = joinDynamicStatusParts([
+      snapshot.showbiz.starTier,
+      snapshot.showbiz.roles?.[0],
+    ]);
+    if (sbLabel) return sbLabel;
+  }
+
+  if (snapshot.webnovel) {
+    const wnLabel =
+      cleanDynamicStatusText(snapshot.webnovel.platform?.workRating) ||
+      cleanDynamicStatusText(snapshot.webnovel.platform?.contractType) ||
+      cleanDynamicStatusText(snapshot.webnovel.novel?.title);
+    if (wnLabel) return wnLabel;
+  }
+
+  if (snapshot.pokemon) {
+    const pkLabel =
+      cleanDynamicStatusText(snapshot.pokemon.trainerRank) ||
+      cleanDynamicStatusText(snapshot.pokemon.careerPath);
+    if (pkLabel) return pkLabel;
+  }
+
+  if (snapshot.tycoon) {
+    const tyLabel =
+      cleanDynamicStatusText(snapshot.tycoon.identityTitle) ||
+      cleanDynamicStatusText(snapshot.tycoon.stage);
+    if (tyLabel) return tyLabel;
+  }
+
+  if (snapshot.kairoStudio) {
+    const lv =
+      typeof snapshot.kairoStudio.studioLevel === 'number' &&
+      snapshot.kairoStudio.studioLevel > 0
+        ? `Lv.${snapshot.kairoStudio.studioLevel}`
+        : '';
+    const ksLabel = joinDynamicStatusParts([
+      lv,
+      snapshot.kairoStudio.hqScaleLabel || snapshot.kairoStudio.studioName,
+    ]);
+    if (ksLabel) return ksLabel;
+  }
+
+  if (snapshot.cyberpunk?.protagonist) {
+    const sc =
+      typeof snapshot.cyberpunk.protagonist.streetCred === 'number' &&
+      snapshot.cyberpunk.protagonist.streetCred > 0
+        ? `SC ${snapshot.cyberpunk.protagonist.streetCred}`
+        : '';
+    const cpLabel = joinDynamicStatusParts([
+      snapshot.cyberpunk.protagonist.origin,
+      sc,
+    ]);
+    if (cpLabel) return cpLabel;
+  }
+
+  if (snapshot.khacBietVanTuong) {
+    const kbLabel =
+      cleanDynamicStatusText(snapshot.khacBietVanTuong.player?.occupation) ||
+      cleanDynamicStatusText(snapshot.khacBietVanTuong.player?.identity) ||
+      cleanDynamicStatusText(snapshot.khacBietVanTuong.world?.stage);
+    if (kbLabel) return kbLabel;
+  }
+
+  if (snapshot.differentLife?.protagonist) {
+    const dlLabel =
+      cleanDynamicStatusText(snapshot.differentLife.protagonist.position) ||
+      cleanDynamicStatusText(snapshot.differentLife.protagonist.occupation) ||
+      cleanDynamicStatusText(snapshot.differentLife.protagonist.studentStatus);
+    if (dlLabel) return dlLabel;
+  }
+
+  if (snapshot.realWorldSim?.player) {
+    const rwsLabel =
+      cleanDynamicStatusText(snapshot.realWorldSim.player.profession) ||
+      cleanDynamicStatusText(snapshot.realWorldSim.player.lifeStatus);
+    if (rwsLabel) return rwsLabel;
+  }
+
+  if (snapshot.fantasy?.rankOrClass) {
+    const fanLabel = cleanDynamicStatusText(snapshot.fantasy.rankOrClass);
+    if (fanLabel) return fanLabel;
+  }
+
+  if (snapshot.modernLife?.occupationOrSchool) {
+    const modLabel = cleanDynamicStatusText(
+      snapshot.modernLife.occupationOrSchool,
+    );
+    if (modLabel) return modLabel;
+  }
+
+  // 2. Bảng Destiny chuẩn (Tu Tiên, Tu Tiên VRMMO, Kiếm Hiệp, Huyền Huyễn, One Piece, Đông Kinh, v.v.)
+  const destiny = snapshot.destiny;
+  if (destiny) {
+    const realm = cleanDynamicStatusText(destiny.realm);
+    if (realm) return realm;
+    const title = cleanDynamicStatusText(destiny.title);
+    if (title) return title;
+    if (genre === 'one_piece' || genre === 'ancient' || genre === 'dong_kinh') {
+      const faction = cleanDynamicStatusText(destiny.faction);
+      if (faction) return faction;
+    }
+  }
+
+  return '';
+}
+
+/**
+ * Ưu tiên đọc cảnh giới / cấp bậc / trạng thái động mới nhất từ `mvu_state`
+ * của lượt hiện tại; chỉ khi `mvu_state` chưa có thông tin mới fallback về
+ * `cachedStatusLabel` -> hồ sơ tu luyện (`memory.cultivation`) -> hồ sơ nhân vật gốc (`player.role`).
+ */
+export function resolveLatestDynamicStatusFromMvu(input: {
+  turns?: Turn[] | null;
+  pageIndex?: number | null;
+  world?: Partial<WorldInfo> | null;
+  player?: Partial<PlayerInfo> | null;
+  memory?: Partial<MemoryManagerConfig> | null;
+  cachedStatusLabel?: string | null;
+}): DynamicSlotStatusResult {
+  const safeTurns = Array.isArray(input.turns) ? input.turns : [];
+  if (safeTurns.length > 0) {
+    const targetPage =
+      typeof input.pageIndex === 'number' && Number.isFinite(input.pageIndex)
+        ? Math.min(safeTurns.length - 1, Math.max(0, Math.floor(input.pageIndex)))
+        : safeTurns.length - 1;
+    const resolved = resolveMvuSnapshotForPage({
+      turns: safeTurns,
+      pageIndex: targetPage,
+    });
+    const mvuLabel = extractDynamicStatusFromMvuSnapshot(
+      resolved.snapshot,
+      input.world,
+    );
+    if (mvuLabel) {
+      return { label: mvuLabel, source: 'mvu' };
+    }
+  }
+
+  const cached = cleanDynamicStatusText(input.cachedStatusLabel);
+  if (cached) {
+    return { label: cached, source: 'cached' };
+  }
+
+  if (input.memory?.cultivation?.enabled) {
+    const cultProfile = normalizeCultivationProfile(input.memory.cultivation);
+    const cultLabel = cultProfile
+      ? cleanDynamicStatusText(getCultivationDisplayInfo(cultProfile).fullLabel)
+      : '';
+    if (cultLabel) {
+      return { label: cultLabel, source: 'cultivation' };
+    }
+  }
+
+  const profileRole = cleanDynamicStatusText(input.player?.role, 46);
+  if (profileRole) {
+    return { label: profileRole, source: 'profile' };
+  }
+
+  return { label: '', source: 'none' };
 }
 
 

@@ -39,6 +39,7 @@ import {
   getRealmVisualTheme,
   normalizeCultivationProfile,
 } from '../utils/cultivation';
+import { resolveLatestDynamicStatusFromMvu } from '../utils/mvuState';
 import { matchesQuery } from '../utils/search';
 import type { AutoSaveStatus, StorageHealthInfo } from '../utils/storage';
 import {
@@ -384,8 +385,15 @@ export const DataView = memo(function DataView({
         ? normalizeCultivationProfile(slot.memory.cultivation)
         : undefined;
       const slotCultInfo = slotCult ? getCultivationDisplayInfo(slotCult) : null;
+      const slotDynamicStatus = resolveLatestDynamicStatusFromMvu({
+        turns: slot.turns || [],
+        world: slot.world,
+        player: slot.player,
+        memory: slot.memory,
+        cachedStatusLabel: slot.latestStatusLabel,
+      });
       const metaMatch = matchesQuery(
-        `${slot.name || ''} ${slot.player?.name || ''} ${slot.world?.name || ''} ${slotCultInfo?.fullLabel || ''} ${slotCultInfo?.majorRealm || ''} ${slotCultInfo?.subStage || ''}`,
+        `${slot.name || ''} ${slot.player?.name || ''} ${slot.world?.name || ''} ${slotDynamicStatus.label || ''} ${slotCultInfo?.fullLabel || ''} ${slotCultInfo?.majorRealm || ''} ${slotCultInfo?.subStage || ''}`,
         slotSearch,
       );
       if (metaMatch) return true;
@@ -1031,9 +1039,18 @@ export const DataView = memo(function DataView({
               const slotCult = s.memory?.cultivation?.enabled
                 ? normalizeCultivationProfile(s.memory.cultivation)
                 : undefined;
-              const slotCultInfo = slotCult
-                ? getCultivationDisplayInfo(slotCult)
-                : null;
+              const slotStatus = resolveLatestDynamicStatusFromMvu({
+                turns: s.turns || [],
+                world: s.world,
+                player: s.player,
+                memory: s.memory,
+                cachedStatusLabel: s.latestStatusLabel,
+              });
+              const statusToneClass = slotCult
+                ? getRealmVisualTheme(slotCult, { reduceEffects: true }).compactTextClass
+                : slotStatus.source === 'mvu' || slotStatus.source === 'cached'
+                  ? 'text-cyan-300'
+                  : 'text-slate-300';
               return (
               <div
                 key={s.id || originalIdx}
@@ -1051,12 +1068,10 @@ export const DataView = memo(function DataView({
                   Cập nhật:{' '}
                   {s.savedAt ? new Date(s.savedAt).toLocaleString('vi-VN') : ''}
                   {s.world?.name ? ` · ${s.world.name}` : ''}
-                  {slotCultInfo && slotCult ? (
-                    <span
-                      className={`font-medium ${getRealmVisualTheme(slotCult, { reduceEffects: true }).compactTextClass}`}
-                    >
+                  {slotStatus.label ? (
+                    <span className={`font-medium ${statusToneClass}`}>
                       {' · '}
-                      {slotCultInfo.fullLabel}
+                      {slotStatus.label}
                     </span>
                   ) : null}
                 </p>

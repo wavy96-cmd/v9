@@ -6518,6 +6518,8 @@ export interface SaveSlot {
   showbizPhone?: ShowbizPhoneState;
   /** Biên Niên Sử Dài Hạn (Rolling Chronicle) gắn liền với save này */
   chronicleLog?: string[];
+  /** Cảnh giới / cấp bậc / trạng thái động mới nhất đọc từ mvu_state tại thời điểm lưu */
+  latestStatusLabel?: string;
 }
 
 export interface Checkpoint {

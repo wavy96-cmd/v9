@@ -1,8 +1,11 @@
 import type {
   CharacterPortrait,
+  PlayerInfo,
   SaveSlot,
   ShowbizPhoneState,
   Turn,
+  WorldGenreId,
+  WorldInfo,
 } from '../types/ark';
 import { ATTACHED_IMAGE_RETENTION_PAGES } from './mediaMemoryManager';
 
@@ -83,18 +86,180 @@ export function finalizeExportDownloadStats(
   };
 }
 
+const WORLD_GENRE_FILENAME_LABELS: Readonly<Record<WorldGenreId, string>> =
+  Object.freeze({
+    slice_of_life: 'Doi-Thuong',
+    different_life: 'Cuoc-Doi-Khac-Biet',
+    showbiz: 'Showbiz-Hien-Dai',
+    football: 'EA-FC-Bong-Da',
+    webnovel: 'Khoi-Diem-Van-Hoc-Mang',
+    tycoon: 'Thuong-Chien-Tai-Phiet',
+    sandbox_god: 'Sang-The-Than-Minh',
+    beast_tamer: 'Ngu-Thu',
+    real_world_sim: 'Mo-Phong-Thuc-Te',
+    huang_tian_hou_thu: 'Hoang-Thien-Hau-Tho',
+    eidolon_vrmmo: 'EIDOLON-Royal-Road',
+    xianxia_vrmmo: 'Thai-So-Linh-Gioi',
+    kairo_studio: 'Kairo-Studio',
+    hong_kong: 'Giang-Ho-Hong-Kong',
+    esports: 'Esports-Chuyen-Nghiep',
+    hunter_jujutsu: 'Hunter-Jujutsu',
+    court_intrigue: 'Cung-Dau',
+    dong_kinh: 'Dong-Kinh-Mong-Hoa-Luc',
+    ancient: 'Kiem-Hiep',
+    xianxia: 'Tu-Tien',
+    xuanhuan: 'Huyen-Huyen',
+    one_piece: 'One-Piece',
+    pokemon: 'Pokemon',
+    apocalypse: 'Tan-The',
+    urban: 'Do-Thi',
+    fantasy: 'Fantasy',
+    scifi: 'Sci-Fi',
+  });
+
+const GENERIC_WORLD_NAME_KEYS = new Set([
+  'chua-dat-ten',
+  'mac-dinh',
+  'default',
+  'untitled',
+  'world',
+  'the-gioi',
+]);
+
+/**
+ * Chuẩn hóa một đoạn tên file thân thiện (bỏ dấu tiếng Việt, giữ chữ cái/số/dấu gạch ngang gọn gàng,
+ * loại bỏ ký tự đặc biệt gây lỗi tên file trên Windows / macOS / iOS / Android).
+ */
+export function sanitizeFriendlyFileNameSegment(
+  raw?: string | null,
+  fallback = 'Save',
+  maxLength = 42,
+): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return fallback;
+
+  let candidate = trimmed;
+  if (candidate.length > maxLength) {
+    const primaryPart = candidate.split(/\s*[·—|]\s*/)[0]?.trim() || '';
+    if (primaryPart.length >= 4) {
+      candidate = primaryPart;
+    }
+  }
+
+  const normalized = candidate
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  if (!normalized) return fallback;
+  if (normalized.length <= maxLength) return normalized;
+
+  const sliced = normalized.slice(0, maxLength);
+  const lastDash = sliced.lastIndexOf('-');
+  const tidy =
+    lastDash >= Math.floor(maxLength * 0.55)
+      ? sliced.slice(0, lastDash)
+      : sliced;
+  return tidy.replace(/-+$/g, '') || fallback;
+}
+
+export function formatSaveDateStamp(date: Date = new Date()): string {
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  return `${pad2(date.getDate())}-${pad2(date.getMonth() + 1)}-${date.getFullYear()}`;
+}
+
+export interface FriendlySaveFileNameInput {
+  world?: Partial<WorldInfo> | null;
+  player?: Partial<PlayerInfo> | null;
+  slotName?: string | null;
+  /** 0-based active page index (for current active session); omitted for saved slots. */
+  currentPageIndex?: number | null;
+  /** Total turns/pages in this save or slot. */
+  totalTurns?: number | null;
+  date?: Date;
+}
+
+/**
+ * Tạo tên file Save / Slot JSON thân thiện:
+ * `[Tên Thế Giới hoặc Thể Loại] - [Tên Nhân Vật Chính] - Tr.[Số Trang Hiện Tại] - [Ngày-Tháng-Năm].json`
+ */
+export function buildFriendlySaveFileName(
+  input: FriendlySaveFileNameInput,
+): string {
+  const rawWorldName = (input.world?.name || '').trim();
+  const normalizedWorldCheck = sanitizeFriendlyFileNameSegment(
+    rawWorldName,
+    '',
+    60,
+  ).toLowerCase();
+  const hasMeaningfulWorldName =
+    Boolean(normalizedWorldCheck) &&
+    !GENERIC_WORLD_NAME_KEYS.has(normalizedWorldCheck);
+
+  const genreLabelFallback =
+    (input.world?.genreLabel || '').trim() ||
+    (input.world?.genre
+      ? WORLD_GENRE_FILENAME_LABELS[input.world.genre] || ''
+      : '');
+
+  const worldSource = hasMeaningfulWorldName
+    ? rawWorldName
+    : genreLabelFallback || (input.slotName || '').trim() || 'Ark-Lite';
+
+  const worldSegment = sanitizeFriendlyFileNameSegment(
+    worldSource,
+    'Ark-Lite',
+    42,
+  );
+  const mcSegment = sanitizeFriendlyFileNameSegment(
+    input.player?.name,
+    'Nhan-Vat',
+    32,
+  );
+
+  const totalTurns = Math.max(0, Math.floor(Number(input.totalTurns) || 0));
+  let pageNumber = totalTurns;
+  if (
+    totalTurns > 0 &&
+    typeof input.currentPageIndex === 'number' &&
+    Number.isFinite(input.currentPageIndex)
+  ) {
+    pageNumber = Math.min(
+      totalTurns,
+      Math.max(1, Math.floor(input.currentPageIndex) + 1),
+    );
+  }
+
+  const dateStamp = formatSaveDateStamp(input.date);
+  return `${worldSegment} - ${mcSegment} - Tr.${pageNumber} - ${dateStamp}.json`;
+}
+
+/**
+ * Tạo tên file sao lưu toàn bộ: `ArkLite-FullBackup-[Ngày-Tháng-Năm].json`
+ */
+export function buildFriendlyFullBackupFileName(
+  date: Date = new Date(),
+): string {
+  return `ArkLite-FullBackup-${formatSaveDateStamp(date)}.json`;
+}
+
 export function formatExportBannerMessage(stats: SaveExportStats): string {
   const scopeLabel = stats.scope === 'backup' ? 'Full Backup' : 'Save';
+  const nameSuffix = stats.fileName ? ` "${stats.fileName}"` : '';
   if (stats.mode === 'optimized') {
     const imgNote =
       stats.compressedImages > 0 ? `, nén ${stats.compressedImages} ảnh` : '';
     return stats.savedPercent > 0
-      ? `Đã xuất ${scopeLabel} tối ưu (${formatSaveFileSize(stats.rawBytes)} → ${formatSaveFileSize(stats.finalBytes)}, giảm ${stats.savedPercent}%${imgNote}).`
-      : `Đã xuất ${scopeLabel} tối ưu (${formatSaveFileSize(stats.finalBytes)}).`;
+      ? `Đã xuất ${scopeLabel} tối ưu${nameSuffix} (${formatSaveFileSize(stats.rawBytes)} → ${formatSaveFileSize(stats.finalBytes)}, giảm ${stats.savedPercent}%${imgNote}).`
+      : `Đã xuất ${scopeLabel} tối ưu${nameSuffix} (${formatSaveFileSize(stats.finalBytes)}).`;
   }
   return stats.scope === 'backup'
-    ? `Đã tải file Backup đầy đủ (${formatSaveFileSize(stats.finalBytes)}) an toàn về máy!`
-    : `Đã tải file Save đầy đủ (${formatSaveFileSize(stats.finalBytes)}) kèm trí nhớ dài hạn.`;
+    ? `Đã tải file Backup đầy đủ${nameSuffix} (${formatSaveFileSize(stats.finalBytes)}) an toàn về máy!`
+    : `Đã tải file Save đầy đủ${nameSuffix} (${formatSaveFileSize(stats.finalBytes)}) kèm trí nhớ dài hạn.`;
 }
 
 function isCompressibleDataImageUrl(value: unknown): value is string {
