@@ -29,6 +29,13 @@ import {
   stripHiddenSceneAuditTags,
 } from '../utils/saveParser';
 import { StoryBeatImageCard } from './StoryBeatImageCard';
+import {
+  FateUiRenderer,
+  hasFateUiMarkup,
+  splitStoryIntoFateUiSegments,
+  stripTechnicalAiTags,
+  type StoryFateUiSegment,
+} from './FateUiRenderer';
 
 type ParsedTurnStream = ReturnType<typeof parseStoryTurnStream>;
 
@@ -821,7 +828,7 @@ export function compileStoryTextToHtml(
   const useCache = options.useCache !== false;
   const text = showRawTags
     ? rawAuditStripped
-    : sanitizeFateUiSpeakerTokens(rawAuditStripped, {
+    : sanitizeFateUiSpeakerTokens(stripTechnicalAiTags(rawAuditStripped), {
         isStreaming: !useCache,
       });
   const query = (options.highlightQuery || '').trim();
@@ -1994,9 +2001,66 @@ export const ChatMessage = memo(function ChatMessage({
     isStreamingCurrentPage && (showRawTags || parsedAi.hasMainStory);
   const hasMiddleBeatSlot = Boolean(beatSlots.middleSlot);
 
+  const hasFateUiInStory = useMemo(
+    () => !showRawTags && !isEditingAi && hasFateUiMarkup(sidePanels.proseText),
+    [showRawTags, isEditingAi, sidePanels.proseText],
+  );
+
+  type CompiledStorySegment =
+    | { kind: 'prose'; html: string }
+    | { kind: 'fate_ui'; blocks: Extract<StoryFateUiSegment, { kind: 'fate_ui' }>['blocks'] };
+
+  const mainStorySegments = useMemo<{
+    top: CompiledStorySegment[];
+    bottom: CompiledStorySegment[];
+  } | null>(() => {
+    if (!hasFateUiInStory) return null;
+    const compileSegList = (rawChunk: string): CompiledStorySegment[] => {
+      const segs = splitStoryIntoFateUiSegments(rawChunk);
+      const out: CompiledStorySegment[] = [];
+      for (const seg of segs) {
+        if (seg.kind === 'fate_ui') {
+          out.push({ kind: 'fate_ui', blocks: seg.blocks });
+        } else {
+          const html = compileStoryTextToHtml(seg.text, {
+            showRawTags: false,
+            highlightQuery: trimmedQuery,
+            charMatcher,
+            useCache: !isStreamingMainStory,
+          });
+          if (html) {
+            out.push({ kind: 'prose', html });
+          }
+        }
+      }
+      return out;
+    };
+
+    if (!hasMiddleBeatSlot) {
+      return {
+        top: compileSegList(sidePanels.proseText),
+        bottom: [],
+      };
+    }
+    const [topText, bottomText] = splitStoryTextForMiddleSlot(
+      sidePanels.proseText,
+    );
+    return {
+      top: compileSegList(topText),
+      bottom: bottomText ? compileSegList(bottomText) : [],
+    };
+  }, [
+    hasFateUiInStory,
+    sidePanels.proseText,
+    hasMiddleBeatSlot,
+    trimmedQuery,
+    charMatcher,
+    isStreamingMainStory,
+  ]);
+
   // Compile main story into 1 single static HTML string (only split when a middle beat image exists)
   const mainStoryHtml = useMemo(() => {
-    if (isEditingAi) {
+    if (isEditingAi || hasFateUiInStory) {
       return { topHtml: '', bottomHtml: '' };
     }
     const emptyPlaceholder = isStreamingCurrentPage
@@ -2038,6 +2102,7 @@ export const ChatMessage = memo(function ChatMessage({
     turn.id,
     sidePanels.proseText,
     isEditingAi,
+    hasFateUiInStory,
     showRawTags,
     trimmedQuery,
     charMatcher,
@@ -2558,22 +2623,68 @@ export const ChatMessage = memo(function ChatMessage({
                 {beatSlots.openingSlot && (
                   <div className="mb-4">{beatSlots.openingSlot}</div>
                 )}
-                <div
-                  className={STORY_PROSE_CONTAINER_CLASS}
-                  onClick={handleDelegatedProseClick}
-                  dangerouslySetInnerHTML={{ __html: mainStoryHtml.topHtml }}
-                />
-                {beatSlots.middleSlot && (
-                  <div className="my-4">{beatSlots.middleSlot}</div>
-                )}
-                {mainStoryHtml.bottomHtml && (
-                  <div
-                    className={STORY_PROSE_CONTAINER_CLASS}
-                    onClick={handleDelegatedProseClick}
-                    dangerouslySetInnerHTML={{
-                      __html: mainStoryHtml.bottomHtml,
-                    }}
-                  />
+                {mainStorySegments ? (
+                  <>
+                    <div className="min-w-0 max-w-full space-y-2">
+                      {mainStorySegments.top.map((seg, sIdx) =>
+                        seg.kind === 'fate_ui' ? (
+                          <FateUiRenderer
+                            key={`top_fate_${sIdx}`}
+                            blocks={seg.blocks}
+                          />
+                        ) : (
+                          <div
+                            key={`top_prose_${sIdx}`}
+                            className={STORY_PROSE_CONTAINER_CLASS}
+                            onClick={handleDelegatedProseClick}
+                            dangerouslySetInnerHTML={{ __html: seg.html }}
+                          />
+                        ),
+                      )}
+                    </div>
+                    {beatSlots.middleSlot && (
+                      <div className="my-4">{beatSlots.middleSlot}</div>
+                    )}
+                    {mainStorySegments.bottom.length > 0 && (
+                      <div className="min-w-0 max-w-full space-y-2">
+                        {mainStorySegments.bottom.map((seg, sIdx) =>
+                          seg.kind === 'fate_ui' ? (
+                            <FateUiRenderer
+                              key={`bot_fate_${sIdx}`}
+                              blocks={seg.blocks}
+                            />
+                          ) : (
+                            <div
+                              key={`bot_prose_${sIdx}`}
+                              className={STORY_PROSE_CONTAINER_CLASS}
+                              onClick={handleDelegatedProseClick}
+                              dangerouslySetInnerHTML={{ __html: seg.html }}
+                            />
+                          ),
+                        )}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div
+                      className={STORY_PROSE_CONTAINER_CLASS}
+                      onClick={handleDelegatedProseClick}
+                      dangerouslySetInnerHTML={{ __html: mainStoryHtml.topHtml }}
+                    />
+                    {beatSlots.middleSlot && (
+                      <div className="my-4">{beatSlots.middleSlot}</div>
+                    )}
+                    {mainStoryHtml.bottomHtml && (
+                      <div
+                        className={STORY_PROSE_CONTAINER_CLASS}
+                        onClick={handleDelegatedProseClick}
+                        dangerouslySetInnerHTML={{
+                          __html: mainStoryHtml.bottomHtml,
+                        }}
+                      />
+                    )}
+                  </>
                 )}
                 {isStreamingMainStory && (
                   <span
