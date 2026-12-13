@@ -1175,7 +1175,14 @@ export function MvuPanelModal({
   const effectiveMemory = useMemo(() => {
     if (!memoryConfig) return null;
     return mergeMemoryWithExtrasCache(memoryConfig, memorySessionKey);
-  }, [memoryConfig, memorySessionKey, open, journalOpen]);
+  }, [
+    memoryConfig,
+    memorySessionKey,
+    open,
+    journalOpen,
+    memoryBackfillProgress?.batchesDone,
+    memoryBackfillProgress?.running,
+  ]);
 
   const journalSnapshot = useMemo(
     () => normalizeHierarchicalJournalState(effectiveMemory),
@@ -1187,7 +1194,12 @@ export function MvuPanelModal({
       idbShards,
       stateShards,
       memorySessionKey || '',
-    ).sort((a, b) => b.pageNumber - a.pageNumber || (b.updatedAt || 0) - (a.updatedAt || 0));
+    ).sort(
+      (a, b) =>
+        b.pageNumber - a.pageNumber ||
+        (a.createdAt || 0) - (b.createdAt || 0) ||
+        a.id.localeCompare(b.id),
+    );
   }, [idbShards, effectiveMemory?.longTermShards, memorySessionKey]);
   const dynamicNpcDossiers = useMemo(
     () => sanitizeDynamicNpcDossierList(effectiveMemory?.npcDossiers || []),
@@ -1220,7 +1232,13 @@ export function MvuPanelModal({
     return () => {
       cancelled = true;
     };
-  }, [open, journalOpen, memorySessionKey, memoryBackfillProgress?.batchesDone]);
+  }, [
+    open,
+    journalOpen,
+    memorySessionKey,
+    memoryBackfillProgress?.batchesDone,
+    memoryBackfillProgress?.running,
+  ]);
 
   useEffect(() => {
     if (!open) {
@@ -2177,16 +2195,16 @@ export function MvuPanelModal({
                           : 'Cảnh riêng / chưa có NPC đứng cạnh'}
                       </dd>
                     </div>
-                    {pad.activeItems.length > 0 && (
-                      <div>
-                        <dt className="font-semibold text-emerald-200/90">
-                          Vật phẩm vừa rút/đổi:
-                        </dt>
-                        <dd className="text-slate-200">
-                          {pad.activeItems.join(' · ')}
-                        </dd>
-                      </div>
-                    )}
+                    <div>
+                      <dt className="font-semibold text-emerald-200/90">
+                        Vật phẩm vừa rút/đổi:
+                      </dt>
+                      <dd className="text-slate-200">
+                        {pad.activeItems.length > 0
+                          ? pad.activeItems.join(' · ')
+                          : 'Không có biến động vật phẩm'}
+                      </dd>
+                    </div>
                     {pad.activePromises.length > 0 && (
                       <div>
                         <dt className="font-semibold text-emerald-200/90">
@@ -2432,8 +2450,8 @@ export function MvuPanelModal({
                     </h3>
                     <p className="text-[11px] text-slate-400">
                       {isExtendedVrMode
-                        ? 'Chế độ VRMMO x2: tách 4–6 mảnh/trang (4–6 câu/mảnh) · tự động gợi nhắc Top 8 mảnh cũ khớp ngữ cảnh'
-                        : 'Lưu từng mảnh ký ức theo trang trong IndexedDB · tự động gợi nhắc Top 4 mảnh cũ khớp ngữ cảnh'}
+                        ? 'Chế độ VRMMO x2: tách 4–6 khối ngữ cảnh/trang (tối thiểu 340–520 ký tự/khối) · tự động gợi nhắc Top 8 mảnh cũ khớp ngữ cảnh'
+                        : 'Mỗi trang giữ 3 khối ngữ cảnh liền mạch (tối thiểu 280–450 ký tự) trong IndexedDB · tự động gợi nhắc Top 4 mảnh cũ khớp ngữ cảnh'}
                     </p>
                   </div>
                 </div>
