@@ -71,6 +71,20 @@ export function normalizeMemoryTextKey(text: string): string {
     .trim();
 }
 
+/**
+ * Lookbehind-free sentence splitter compatible with all browsers (including older Safari/iOS WebViews).
+ */
+export function splitSentencesSafe(text: string): string[] {
+  const clean = String(text || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return [];
+  const matches = clean.match(/[^.!?…]+(?:[.!?…]+["”’»)\]]*|$)/g);
+  if (!matches) return [clean];
+  return matches.map((s) => s.trim()).filter(Boolean);
+}
+
 function trimClean(text: string, maxLen: number): string {
   const clean = String(text || '')
     .replace(/\s+/g, ' ')
@@ -275,12 +289,12 @@ export function extractProperNounKeywords(
     if (results.length >= maxKeywords) return results;
   }
 
-  // 2) Single proper nouns appearing mid-sentence (not right after sentence punctuation)
-  const midSentenceMatches =
-    cleanedText.match(
-      /(?<=[^\n.!?:;…]\s)\b\p{Lu}[\p{L}0-9'_-]{2,22}\b/gu,
-    ) || [];
-  for (const word of midSentenceMatches) {
+  // 2) Single proper nouns appearing mid-sentence (lookbehind-free for full Safari/iOS compatibility)
+  const midSentenceRe = /(?:[^\n.!?:;…]\s)(\p{Lu}[\p{L}0-9'_-]{2,22})(?=$|[\s,.;:!?…—–\-"”’')\]»])/gu;
+  let midMatch: RegExpExecArray | null;
+  while ((midMatch = midSentenceRe.exec(cleanedText)) !== null) {
+    const word = midMatch[1];
+    if (!word) continue;
     const norm = normalizeMemoryTextKey(word);
     // Skip if already covered as part of a multi-word proper noun phrase
     const coveredByPhrase = results.some((r) =>
@@ -398,18 +412,18 @@ export function resolveExtendedVrMemoryProfile(
     enabled,
     badgeLabel: EXTENDED_VR_MEMORY_BADGE_LABEL,
     maxOutputTokens: enabled ? 6144 : 4096,
-    hybridRagTopK: enabled ? 8 : 4,
-    hybridRagMaxChars: enabled ? 4800 : 2050,
-    hybridRagShardMaxChars: enabled ? 1350 : 820,
-    vectorRagTopK: enabled ? 6 : 3,
+    hybridRagTopK: enabled ? 10 : 8,
+    hybridRagMaxChars: enabled ? 6800 : 5200,
+    hybridRagShardMaxChars: enabled ? 1350 : 900,
+    vectorRagTopK: enabled ? 8 : 6,
     autoBooksMaxMatches: enabled ? 12 : 6,
-    journalPromptMaxChars: enabled ? 24000 : MAX_JOURNAL_PROMPT_CHARS,
+    journalPromptMaxChars: enabled ? 30000 : MAX_JOURNAL_PROMPT_CHARS,
     microMaxBullets: enabled ? 8 : 6,
-    dossierPromptMaxChars: enabled ? 4200 : 2400,
-    dossierMaxActive: enabled ? 14 : 10,
+    dossierPromptMaxChars: enabled ? 5600 : 4200,
+    dossierMaxActive: enabled ? 20 : 16,
     backfillRawMemoryCap: enabled ? 36 : 24,
     assistantSliceForPageExtract: enabled ? 12000 : 8000,
-    assistantSliceForBackfillPage: enabled ? 3600 : 2400,
+    assistantSliceForBackfillPage: enabled ? 4600 : 3400,
   };
 }
 
@@ -438,10 +452,16 @@ const FENCED_STATUS_CONTAINER_RE =
   /(?:^|\n)[ \t]*:{3,}[ \t]*(?:status|dashboard|hud|stats?|panel|system|summary|meta|info|author|character|inventory|quest|world|mvu|backend|hau[-_ ]?dai)\b[\s\S]*?(?:\n[ \t]*:{3,}[ \t]*(?=\n|$)|$)/gim;
 
 const TRAILING_DASHBOARD_HEADER_RE =
-  /(?:^|\n)[ \t]*(?:#{1,6}[ \t]*|[*_>`•\-–—| \t]*)*(?:📊[ \t]*)?(?:Hậu\s*Đài(?:\s*[&và/+\-]\s*Thông\s*Số)?|Bảng\s*(?:Thông\s*Số|Trạng\s*Thái|Hậu\s*Đài)|Thông\s*Số\s*(?:Nhân\s*Vật|Hiện\s*Tại|Hậu\s*Đài))(?:\s*[:：\-—])?[\s\S]*$/iu;
+  /(?:^|\n)[ \t]*(?:#{1,6}[ \t]*|[*_>`•\-–—| \t]*)*(?:[📊📍🧭📌]\s*)?(?:Hậu\s*Đài(?:\s*[&và/+\-]\s*Thông\s*Số)?|Bảng\s*(?:Thông\s*Số|Trạng\s*Thái|Hậu\s*Đài)|Thông\s*Số\s*(?:Nhân\s*Vật|Hiện\s*Tại|Hậu\s*Đài))(?:\s*[:：\-—])?[\s\S]*$/iu;
 
 const INLINE_DASHBOARD_MARKER_RE =
   /(?:^|\s)(?::{3,}\s*)?📊\s*(?:Hậu\s*Đài(?:\s*[&và/+\-]\s*Thông\s*Số)?|Bảng\s*(?:Thông\s*Số|Trạng\s*Thái)|Thông\s*Số|Trạng\s*Thái)[\s\S]*$/iu;
+
+const CURRENT_STATUS_HEADING_LINE_RE =
+  /^\s*(?:#{1,6}\s*|[*_>`•\-–—| \t]*)*(?:[📊📍🧭📌🗺️📋⚔️]\s*)?(?:Tình\s*Hình\s*Hiện\s*Tại|Trạng\s*Thái\s*Hiện\s*Tại|Tình\s*Trạng\s*Hiện\s*Tại)(?:\s*[—–\-:：][\s\S]*)?$/iu;
+
+const INLINE_CURRENT_STATUS_SNIPPET_RE =
+  /(?:^|\s)(?:#{1,6}\s*|\*\*|__)?(?:[📊📍🧭📌🗺️📋⚔️]\s*)?(?:Tình\s*Hình\s*Hiện\s*Tại|Trạng\s*Thái\s*Hiện\s*Tại|Tình\s*Trạng\s*Hiện\s*Tại)\s*[—–\-:：][^\n]*(?:\*\*|__)?/giu;
 
 const TRAILING_STAT_BULLET_LINE_RE =
   /^\s*(?:[-*•▪▫▸►]\s*)?(?:[🎮⛰️📊🗡️🛡️👥💰🎒📍⏳📅❤️⚡💠🔥✨📌🔖🏆💎📜⚖️🧭🔔💬]\s*)?(?:\*\*|__)?(?:Mức\s*truy\s*nã|Truy\s*nã|Tiền\s*truy\s*nã|Tài\s*sản|Ngân\s*lượng|Linh\s*thạch|Tiền\s*mặt|Số\s*dư|Cảnh\s*giới|Tu\s*vi|Cấp\s*độ|Level|HP|MP|Thể\s*lực|Linh\s*lực|Nội\s*lực|Sức\s*mạnh|Danh\s*vọng|Uy\s*danh|Hảo\s*cảm|Quan\s*hệ|Nhiệm\s*vụ(?:\s*hiện\s*tại)?|Vị\s*trí(?:\s*hiện\s*tại)?|Địa\s*điểm|Thời\s*gian|Ngày(?:\s*giờ)?|Trang\s*bị|Vật\s*phẩm|Kỹ\s*năng|Công\s*pháp|Trạng\s*thái(?:\s*hiện\s*tại)?|Lượt\s*đọc|Sưu\s*tầm|Đề\s*cử|Nhuận\s*bút|Nhiệt\s*độ|Bình\s*luận|Tiến\s*độ|Chỉ\s*số|Thông\s*số|Hậu\s*đài)\s*(?:\*\*|__)?\s*[:：]/iu;
@@ -479,9 +499,9 @@ const PLOT_MOVEMENT_TURN_RE =
   /\b(?:phát\s*hiện|bất\s*ngờ|đột\s*nhiên|tiết\s*lộ|bí\s*mật|manh\s*mối|chân\s*tướng|di\s*chuyển|rời\s*khỏi|tiến\s*vào|đặt\s*chân|xuất\s*hiện|chạm\s*trán|quyết\s*định|chuyển\s*hướng|đăng\s*nhập|đăng\s*xuất|bùng\s*nổ|biến\s*cố|bước\s*ngoặt|manh\s*nha|khởi\s*hành|lên\s*đường)\b/iu;
 
 /**
- * Strips trailing status dashboards (`📊 Hậu Đài & Thông Số`, `:::status`, `:::dashboard`,
- * trailing `- **Mức truy nã:**` / `- **Tài sản:**` stat lists, and stray `:::` fences)
- * while preserving intact narrative paragraphs across both VR/IRL layers and all worlds.
+ * Strips trailing status dashboards (`📊 Hậu Đài & Thông Số`, `**Tình Hình Hiện Tại — ...**`,
+ * `:::status`, `:::dashboard`, trailing `- **Mức truy nã:**` / `- **Tài sản:**` stat lists,
+ * and stray `:::` fences) while preserving intact narrative paragraphs across both VR/IRL layers and all worlds.
  */
 export function stripTrailingStatusDashboardAndFences(rawText: string): string {
   const withoutBlocks = String(rawText || '')
@@ -497,12 +517,17 @@ export function stripTrailingStatusDashboardAndFences(rawText: string): string {
 
   const rawLines = withoutBlocks.split('\n');
 
-  // If a contiguous block of 2+ stat-bullet lines appears in the final 40% of the page, cut from there down
-  const tailScanStart = Math.floor(rawLines.length * 0.6);
+  // If a `**Tình Hình Hiện Tại — ...**` block or 2+ stat-bullet lines appear in the final 45% of the page, cut from there down
+  const tailScanStart = Math.floor(rawLines.length * 0.55);
   let cutIndex = rawLines.length;
   for (let i = tailScanStart; i < rawLines.length; i += 1) {
     const line = rawLines[i].trim();
-    if (!line || !TRAILING_STAT_BULLET_LINE_RE.test(line)) continue;
+    if (!line) continue;
+    if (CURRENT_STATUS_HEADING_LINE_RE.test(line)) {
+      cutIndex = i;
+      break;
+    }
+    if (!TRAILING_STAT_BULLET_LINE_RE.test(line)) continue;
     let statCount = 1;
     for (let j = i + 1; j < Math.min(rawLines.length, i + 6); j += 1) {
       const nextLine = rawLines[j].trim();
@@ -519,7 +544,10 @@ export function stripTrailingStatusDashboardAndFences(rawText: string): string {
     }
   }
 
-  const keptLines = rawLines.slice(0, cutIndex);
+  // Also strip any standalone `**Tình Hình Hiện Tại — ...**` heading lines appearing anywhere in the kept lines
+  const keptLines = rawLines
+    .slice(0, cutIndex)
+    .filter((l) => !CURRENT_STATUS_HEADING_LINE_RE.test(l.trim()));
 
   // Trim any remaining trailing status/fence/divider/stat-bullet lines from the bottom up
   while (keptLines.length > 0) {
@@ -527,10 +555,11 @@ export function stripTrailingStatusDashboardAndFences(rawText: string): string {
     if (
       !tail ||
       FENCE_MARKER_LINE_RE.test(tail) ||
+      CURRENT_STATUS_HEADING_LINE_RE.test(tail) ||
       /^[-=─━═_*~•·]{3,}$/.test(tail) ||
       /^[🎮⛰️📊🗡️🛡️👥💰🎒📍⏳📅❤️⚡💠🔥✨📌🔖]+/u.test(tail) ||
       TRAILING_STAT_BULLET_LINE_RE.test(tail) ||
-      /^(?:#{1,6}\s*|[*_> ]*)(?:📊|Hậu\s*Đài|Thông\s*Số|Bảng\s*Trạng\s*Thái)/iu.test(tail)
+      /^(?:#{1,6}\s*|[*_> ]*)(?:📊|Hậu\s*Đài|Thông\s*Số|Bảng\s*Trạng\s*Thái|Tình\s*Hình\s*Hiện\s*Tại|Trạng\s*Thái\s*Hiện\s*Tại)/iu.test(tail)
     ) {
       keptLines.pop();
     } else {
@@ -542,8 +571,8 @@ export function stripTrailingStatusDashboardAndFences(rawText: string): string {
 }
 
 /**
- * Cleans any leftover `:::`, `📊 Hậu Đài & Thông Số`, or trailing stat-bullet artifacts
- * out of already-generated summary bullets / chapter summaries / shards.
+ * Cleans any leftover `:::`, `📊 Hậu Đài & Thông Số`, `**Tình Hình Hiện Tại — ...**`,
+ * or trailing stat-bullet artifacts out of already-generated summary bullets / chapter summaries / shards.
  */
 export function cleanJournalSummaryArtifactText(rawText: string): string {
   const cleaned = String(rawText || '')
@@ -552,6 +581,7 @@ export function cleanJournalSummaryArtifactText(rawText: string): string {
     .replace(FENCED_STATUS_CONTAINER_RE, '\n')
     .replace(TRAILING_DASHBOARD_HEADER_RE, '')
     .replace(INLINE_DASHBOARD_MARKER_RE, '')
+    .replace(INLINE_CURRENT_STATUS_SNIPPET_RE, ' ')
     .replace(INLINE_TRAILING_STAT_SNIPPET_RE, '')
     .replace(/\s*:{3,}[a-zA-Z0-9_-]*\s*/g, ' ')
     .replace(/[ \t]+\n/g, '\n')
@@ -564,6 +594,7 @@ export function cleanJournalSummaryArtifactText(rawText: string): string {
       const t = l.trim();
       if (!t) return true;
       if (FENCE_MARKER_LINE_RE.test(t)) return false;
+      if (CURRENT_STATUS_HEADING_LINE_RE.test(t)) return false;
       if (TRAILING_STAT_BULLET_LINE_RE.test(t)) return false;
       if (/^📊/.test(t)) return false;
       return true;
@@ -585,6 +616,7 @@ export function cleanNarrativePreserveParagraphs(rawText: string): string {
   const cleanedLines: string[] = [];
   for (const rawLine of withoutDashboards.split('\n')) {
     let line = rawLine
+      .replace(INLINE_CURRENT_STATUS_SNIPPET_RE, ' ')
       .replace(/\s*:{3,}[a-zA-Z0-9_-]*\s*/g, ' ')
       .replace(/[ \t]+/g, ' ')
       .trim();
@@ -593,6 +625,9 @@ export function cleanNarrativePreserveParagraphs(rawText: string): string {
       continue;
     }
     if (FENCE_MARKER_LINE_RE.test(line)) {
+      continue;
+    }
+    if (CURRENT_STATUS_HEADING_LINE_RE.test(line)) {
       continue;
     }
     // Strip HUD/status-bar lines or decorative ASCII dividers only
@@ -777,10 +812,7 @@ export function buildSemanticBlocksFromParagraphs(
   // Edge case: page is a single unbroken wall of text (1 giant paragraph > 1.6x maxChars)
   let workingParas = cleanParas;
   if (cleanParas.length === 1 && cleanParas[0].length > Math.round(maxChars * 1.6)) {
-    const sentences = cleanParas[0]
-      .split(/(?<=[.!?…]["”’»)]*)\s+/)
-      .map((s) => s.trim())
-      .filter((s) => s.length >= 8);
+    const sentences = splitSentencesSafe(cleanParas[0]).filter((s) => s.length >= 8);
     if (sentences.length >= 4) {
       const grouped: string[] = [];
       let acc = '';
@@ -885,9 +917,64 @@ export function buildSemanticBlocksFromParagraphs(
 }
 
 /**
- * Extracts a coherent plot summary for a single page (target 250–350 chars in normal mode,
- * 340–480 chars in Extended VR mode) by advancing past 1–2 pure scenery opening paragraphs
- * and synthesizing 2–3 sequential plot beats without chopping isolated sentences.
+ * Samples a long page across all 3 chronological zones (Đầu trang · Giữa trang · Cuối trang)
+ * instead of truncating the tail, so AI summarizers always see opening, middle climax, and closing outcome.
+ */
+export function samplePageThreeZonesForSummary(
+  rawText: string,
+  maxChars = 3400,
+): string {
+  const cleaned = cleanNarrativePreserveParagraphs(rawText);
+  if (!cleaned) return '';
+  if (cleaned.length <= maxChars) return cleaned;
+
+  const headBudget = Math.floor(maxChars * 0.35);
+  const midBudget = Math.floor(maxChars * 0.35);
+  const tailBudget = Math.max(400, maxChars - headBudget - midBudget - 24);
+
+  const headSlice = trimCleanMultiline(cleaned.slice(0, headBudget + 180), headBudget);
+
+  const midCenter = Math.floor(cleaned.length * 0.5);
+  const midRawStart = Math.max(headBudget, midCenter - Math.floor(midBudget * 0.5));
+  // Snap middle start forward to the nearest paragraph or sentence start
+  let midStart = midRawStart;
+  const nextParaBreak = cleaned.indexOf('\n', midRawStart);
+  if (nextParaBreak > midRawStart && nextParaBreak - midRawStart <= 180) {
+    midStart = nextParaBreak + 1;
+  } else {
+    const nextDot = cleaned.indexOf('. ', midRawStart);
+    if (nextDot > midRawStart && nextDot - midRawStart <= 160) {
+      midStart = nextDot + 2;
+    }
+  }
+  const midSlice = trimCleanMultiline(
+    cleaned.slice(midStart, midStart + midBudget + 180),
+    midBudget,
+  );
+
+  const tailRawStart = Math.max(
+    midStart + Math.floor(midBudget * 0.6),
+    cleaned.length - tailBudget - 120,
+  );
+  let tailStart = tailRawStart;
+  const tailParaBreak = cleaned.indexOf('\n', tailRawStart);
+  if (tailParaBreak > tailRawStart && tailParaBreak - tailRawStart <= 160) {
+    tailStart = tailParaBreak + 1;
+  } else {
+    const tailDot = cleaned.indexOf('. ', tailRawStart);
+    if (tailDot > tailRawStart && tailDot - tailRawStart <= 140) {
+      tailStart = tailDot + 2;
+    }
+  }
+  const tailSlice = cleaned.slice(tailStart).trim();
+
+  return [headSlice, midSlice, tailSlice].filter(Boolean).join('\n[...]\n');
+}
+
+/**
+ * Extracts a coherent 3-beat plot summary for a single page (Đầu trang · Giữa trang · Cuối trang;
+ * target 400–550 chars in normal mode, 460–640 chars in Extended VR mode) by advancing past
+ * pure scenery opening paragraphs and synthesizing Opening + Middle Climax + Closing Outcome.
  */
 export function extractPagePlotSummaryPreserveParagraphs(
   rawText: string,
@@ -897,9 +984,9 @@ export function extractPagePlotSummaryPreserveParagraphs(
     maxChars?: number;
   } = {},
 ): string {
-  const minChars = options.minChars ?? 250;
-  const maxChars = options.maxChars ?? 350;
-  const softMax = maxChars + 65;
+  const minChars = options.minChars ?? 400;
+  const maxChars = options.maxChars ?? 550;
+  const softMax = maxChars + 90;
   const knownNames = options.knownNames || [];
 
   const paragraphs = splitCleanParagraphs(rawText);
@@ -914,7 +1001,7 @@ export function extractPagePlotSummaryPreserveParagraphs(
   ) {
     startIdx += 1;
   }
-  const active = paragraphs.slice(startIdx);
+  let active = paragraphs.slice(startIdx);
   if (!active.length) return '';
 
   const totalText = active.join(' ');
@@ -922,13 +1009,39 @@ export function extractPagePlotSummaryPreserveParagraphs(
     return cleanJournalSummaryArtifactText(totalText);
   }
 
-  // Helper to take an intact paragraph or, if a single paragraph is huge, complete sentences from its start
-  const fitBeat = (para: string, budget: number): string => {
+  // If a page has only 1–2 huge paragraphs, split into 3 chronological sentence zones so Opening + Middle + Closing are all captured
+  if (active.length <= 2) {
+    const allSentences = splitSentencesSafe(totalText).filter((s) => s.length >= 12);
+    if (allSentences.length >= 6) {
+      const third = Math.floor(allSentences.length / 3);
+      const twoThirds = Math.floor((allSentences.length * 2) / 3);
+      active = [
+        allSentences.slice(0, third).join(' '),
+        allSentences.slice(third, twoThirds).join(' '),
+        allSentences.slice(twoThirds).join(' '),
+      ].filter(Boolean);
+    }
+  }
+
+  // Helper to take an intact paragraph or, if a single paragraph is huge, complete sentences within budget
+  const fitBeat = (para: string, budget: number, preferTail = false): string => {
     const cleanP = para.replace(/[ \t]+/g, ' ').trim();
     if (cleanP.length <= budget + 45) return cleanP;
+    if (preferTail) {
+      const sents = splitSentencesSafe(cleanP).filter((s) => s.length >= 10);
+      if (sents.length >= 2) {
+        let acc = '';
+        for (let i = sents.length - 1; i >= 0; i -= 1) {
+          const cand = acc ? `${sents[i]} ${acc}` : sents[i];
+          if (acc && cand.length > budget + 45) break;
+          acc = cand;
+        }
+        if (acc.length >= Math.floor(budget * 0.5)) return acc;
+      }
+    }
     return extractCompleteSentencesBlock(
       cleanP,
-      Math.max(80, Math.floor(budget * 0.65)),
+      Math.max(100, Math.floor(budget * 0.68)),
       budget,
     );
   };
@@ -944,12 +1057,12 @@ export function extractPagePlotSummaryPreserveParagraphs(
     if (combined.length <= softMax) {
       return cleanJournalSummaryArtifactText(combined);
     }
-    const firstPart = fitBeat(active[0], Math.round(maxChars * 0.54));
-    const secondPart = fitBeat(active[1], Math.round(maxChars * 0.46));
+    const firstPart = fitBeat(active[0], Math.round(maxChars * 0.52));
+    const secondPart = fitBeat(active[1], Math.round(maxChars * 0.48), true);
     return cleanJournalSummaryArtifactText(`${firstPart} ${secondPart}`.trim());
   }
 
-  // 3+ paragraphs: capture 2–3 sequential beats (action opening -> peak conflict/dialogue -> outcome/shift)
+  // 3+ paragraphs: capture 3 chronological beats (Đầu trang -> Giữa trang cao trào/thỏa thuận/chiến đấu -> Cuối trang kết quả/chuyển trạng thái)
   const firstIdx = 0;
   let lastIdx = active.length - 1;
   while (
@@ -980,12 +1093,19 @@ export function extractPagePlotSummaryPreserveParagraphs(
     return cleanJournalSummaryArtifactText(fullChosen);
   }
 
-  // Allocate proportional budgets across the 3 sequential beats without cutting mid-sentence
-  const beatCount = chosenIndices.length;
-  const perBeatBudget = Math.max(95, Math.floor(maxChars / beatCount));
+  // Allocate proportional budgets across the 3 sequential beats (~32% / 36% / 32%) without cutting mid-sentence
+  const beatRatios =
+    chosenIndices.length === 3
+      ? [0.32, 0.36, 0.32]
+      : chosenIndices.length === 2
+        ? [0.52, 0.48]
+        : [1];
   const beats: string[] = [];
-  for (const idx of chosenIndices) {
-    const piece = fitBeat(active[idx], perBeatBudget);
+  for (let bIdx = 0; bIdx < chosenIndices.length; bIdx += 1) {
+    const pIdx = chosenIndices[bIdx];
+    const budget = Math.max(115, Math.round(maxChars * (beatRatios[bIdx] || 0.33)));
+    const isLastBeat = bIdx === chosenIndices.length - 1;
+    const piece = fitBeat(active[pIdx], budget, isLastBeat);
     if (piece) beats.push(piece);
   }
   const merged = cleanJournalSummaryArtifactText(beats.join(' ').trim());
@@ -993,18 +1113,40 @@ export function extractPagePlotSummaryPreserveParagraphs(
     return merged;
   }
 
-  // If still below minChars, append consecutive intact paragraphs starting from active[0]
-  let acc = '';
-  for (const p of active) {
-    const cand = acc ? `${acc} ${p}` : p;
-    if (acc && acc.length >= minChars && cand.length > softMax) break;
-    acc = cand;
+  // If still below minChars, append one more high-signal remaining paragraph in chronological order
+  const pickedSet = new Set(chosenIndices);
+  const extraIndices = active
+    .map((_, i) => i)
+    .filter((i) => !pickedSet.has(i))
+    .sort(
+      (a, b) =>
+        scoreSemanticNarrativeBlock(active[b], {
+          blockIndex: b,
+          paragraphs: [active[b]],
+          knownNames,
+        }) -
+        scoreSemanticNarrativeBlock(active[a], {
+          blockIndex: a,
+          paragraphs: [active[a]],
+          knownNames,
+        }),
+    );
+  const expanded = [...chosenIndices];
+  let accMerged = merged;
+  for (const extraIdx of extraIndices) {
+    if (accMerged.length >= minChars) break;
+    expanded.push(extraIdx);
+    expanded.sort((a, b) => a - b);
+    const perBudget = Math.max(100, Math.floor(maxChars / expanded.length));
+    accMerged = cleanJournalSummaryArtifactText(
+      expanded
+        .map((idx, pos) => fitBeat(active[idx], perBudget, pos === expanded.length - 1))
+        .filter(Boolean)
+        .join(' '),
+    );
+    if (accMerged.length >= minChars) return accMerged;
   }
-  const out =
-    acc.length > softMax
-      ? extractCompleteSentencesBlock(acc, minChars, maxChars)
-      : acc;
-  return cleanJournalSummaryArtifactText(out);
+  return accMerged || merged;
 }
 
 export function extractCompleteSentencesBlock(
@@ -1017,10 +1159,7 @@ export function extractCompleteSentencesBlock(
     .trim();
   if (!cleaned) return '';
 
-  const sentences = cleaned
-    .split(/(?<=[.!?…]["”’»)]*)\s+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 12);
+  const sentences = splitSentencesSafe(cleaned).filter((s) => s.length >= 12);
 
   if (!sentences.length) {
     const hardLimit = Math.min(cleaned.length, maxChars + 220);
@@ -1282,8 +1421,7 @@ export function extractLocalLongTermMemories(params: {
 
   if (combined.length < 30) return [];
 
-  const sentences = combined
-    .split(/(?<=[.!?…])\s+/)
+  const sentences = splitSentencesSafe(combined)
     .map((s) => s.replace(/\s+/g, ' ').trim())
     .filter((s) => s.length >= 24 && s.length <= 360);
 
@@ -2913,7 +3051,7 @@ export const WORKING_SCRATCHPAD_MAX_PROMISES = 6;
 export const MAX_SCRATCHPAD_SNAPSHOT_PAGES = 80;
 export const MICRO_JOURNAL_BATCH_PAGES = 5;
 export const MACRO_JOURNAL_MERGE_BATCH = 5; // 5 micro batches = 25 pages / chapter
-export const MAX_JOURNAL_PROMPT_CHARS = 14000; // Generous budget preserving full 25-page chapters & 250–350 char/page micro journal entries
+export const MAX_JOURNAL_PROMPT_CHARS = 24000; // Generous budget preserving full 25-page chapters & 400–550 char/page 3-beat micro journal entries
 
 export function createEmptyWorkingScratchpad(
   lastTurnNumber = 0,
@@ -3103,6 +3241,12 @@ const GENERIC_NON_NPC_KEYS = new Set([
   'khong ro',
   'chua ro',
   'chua ghi nhan',
+  'tinh hinh hien tai',
+  'hinh hien tai',
+  'trang thai hien tai',
+  'tinh trang hien tai',
+  'hau dai',
+  'thong so',
   'none',
   'null',
   'unknown',
@@ -3148,7 +3292,7 @@ const NON_NPC_SINGLE_WORDS = new Set([
 ]);
 
 const NON_NPC_GROUP_OR_PLACE_RE =
-  /^(?:băng|đảo|quần\s*đảo|vương\s*quốc|vương\s*đô|kinh\s*đô|thủ\s*đô|đế\s*quốc|liên\s*bang|hải\s*quân|chính\s*phủ|thế\s*giới|tân\s*thế\s*giới|đại\s*hải\s*trình|hồng\s*thổ|hoàng\s*cung|long\s*cung|cung\s*điện|đại\s*sảnh|quảng\s*trường|rừng\s*hải\s*dương|con\s*tàu|chiếc\s*tàu|boong\s*tàu|chiến\s*hạm|thuyền\s*chiến|tổng\s*bộ|thánh\s*địa|tông\s*môn|bang\s*hội|công\s*hội|hiệp\s*hội|tổ\s*đội|nhóm|gia\s*tộc|bộ\s*tộc|tộc|làng|thành\s*phố|thành\s*trì|khu\s*vực|phòng|căn\s*phòng|quán|tửu\s*lâu|khách\s*điếm|nhà\s*hàng|bến\s*cảng|biển|đông\s*hải|tây\s*hải|nam\s*hải|bắc\s*hải|đại\s*dương|trái\s*ác\s*quỷ|mũ\s*rơm|thất\s*vũ\s*hải|tứ\s*hoàng|ngũ\s*lão\s*tinh|thiên\s*long\s*nhân|quân\s*cách\s*mạng|haki|lục\s*thức|hải\s*lâu\s*thạch|vũ\s*khí\s*cổ\s*đại|hệ\s*(?:logia|paramecia|zoan|thống)|bảng\s*(?:trạng\s*thái|thông\s*số|xếp\s*hạng)|hậu\s*đài|nhiệm\s*vụ|kỹ\s*năng|công\s*pháp|pháp\s*bảo|đan\s*dược|linh\s*thạch|ngân\s*lượng|phó\s*bản|bí\s*cảnh|cảnh\s*giới|khởi\s*điểm|cắt\s*cảnh|chuyển\s*cảnh|vĩ\s*thanh|ngoại\s*cảnh|tuyến\s*npc|cửu\s*xà|amazon\s*lily|thousand\s*sunny|going\s*merry|grand\s*line|red\s*line|mary\s*geoise|enies\s*lobby|impel\s*down|punk\s*hazard|whole\s*cake|laugh\s*tale|den\s*den\s*mushi|vivre\s*card|log\s*pose|eternal\s*pose|gomu\s*gomu|mero\s*mero|ope\s*ope|gura\s*gura|yami\s*yami|pika\s*pika|magu\s*magu|hie\s*hie|mera\s*mera|coup\s*de)\b/iu;
+  /^(?:tình\s*hình\s*hiện\s*tại|hình\s*hiện\s*tại|trạng\s*thái\s*hiện\s*tại|tình\s*trạng\s*hiện\s*tại|băng|đảo|quần\s*đảo|vương\s*quốc|vương\s*đô|kinh\s*đô|thủ\s*đô|đế\s*quốc|liên\s*bang|hải\s*quân|chính\s*phủ|thế\s*giới|tân\s*thế\s*giới|đại\s*hải\s*trình|hồng\s*thổ|hoàng\s*cung|long\s*cung|cung\s*điện|đại\s*sảnh|quảng\s*trường|rừng\s*hải\s*dương|con\s*tàu|chiếc\s*tàu|boong\s*tàu|chiến\s*hạm|thuyền\s*chiến|tổng\s*bộ|thánh\s*địa|tông\s*môn|bang\s*hội|công\s*hội|hiệp\s*hội|tổ\s*đội|nhóm|gia\s*tộc|bộ\s*tộc|tộc|làng|thành\s*phố|thành\s*trì|khu\s*vực|phòng|căn\s*phòng|quán|tửu\s*lâu|khách\s*điếm|nhà\s*hàng|bến\s*cảng|biển|đông\s*hải|tây\s*hải|nam\s*hải|bắc\s*hải|đại\s*dương|trái\s*ác\s*quỷ|mũ\s*rơm|thất\s*vũ\s*hải|tứ\s*hoàng|ngũ\s*lão\s*tinh|thiên\s*long\s*nhân|quân\s*cách\s*mạng|haki|lục\s*thức|hải\s*lâu\s*thạch|vũ\s*khí\s*cổ\s*đại|hệ\s*(?:logia|paramecia|zoan|thống)|bảng\s*(?:trạng\s*thái|thông\s*số|xếp\s*hạng)|hậu\s*đài|nhiệm\s*vụ|kỹ\s*năng|công\s*pháp|pháp\s*bảo|đan\s*dược|linh\s*thạch|ngân\s*lượng|phó\s*bản|bí\s*cảnh|cảnh\s*giới|khởi\s*điểm|cắt\s*cảnh|chuyển\s*cảnh|vĩ\s*thanh|ngoại\s*cảnh|tuyến\s*npc|cửu\s*xà|amazon\s*lily|thousand\s*sunny|going\s*merry|grand\s*line|red\s*line|mary\s*geoise|enies\s*lobby|impel\s*down|punk\s*hazard|whole\s*cake|laugh\s*tale|den\s*den\s*mushi|vivre\s*card|log\s*pose|eternal\s*pose|gomu\s*gomu|mero\s*mero|ope\s*ope|gura\s*gura|yami\s*yami|pika\s*pika|magu\s*magu|hie\s*hie|mera\s*mera|coup\s*de)\b/iu;
 
 const NON_NPC_PLACE_OR_THING_SUFFIX_RE =
   /\s+(?:đảo|quốc|thành|làng|cung|điện|sảnh|cảng|biển|rừng|núi|sông|hồ|tháp|lâu|quán|phòng|đoàn|băng|hội|tông|môn|phái|tộc|quân|phủ|đài|viện|đường|phố|quận|huyện|tỉnh|châu|lục|cảnh|giới|trình|tàu|thuyền|kiếm|đao|thương|súng|trượng|giáp|đan|thạch|thẻ|bài|kinh|quyết|chưởng|quyền|trận|thức|pháp|quỷ|haki)$/iu;
@@ -3175,13 +3319,14 @@ function isCleanNameString(raw: unknown): raw is string {
 }
 
 /**
- * Extracts the Main Character's name from `mvu_state` across supported world schemas.
+ * Extracts the Main Character's name from `mvu_state` across supported world schemas (English & Vietnamese keys).
  */
 export function extractMcNameFromMvuState(mvuState: unknown): string {
   if (!mvuState || typeof mvuState !== 'object') return '';
   const root = mvuState as Record<string, unknown>;
   const containers: Array<Record<string, unknown>> = [root];
-  for (const subKey of [
+
+  const prioritySubKeys = new Set([
     'player',
     'mc',
     'character',
@@ -3189,34 +3334,65 @@ export function extractMcNameFromMvuState(mvuState: unknown): string {
     'hero',
     'vitals',
     'profile',
-    'eidolonVrmmo',
-    'realWorldSim',
-    'differentLife',
+    'info',
+    'status',
+    'characterprofile',
+    'characterinfo',
+    'mcprofile',
+    'playerstatus',
+    'nhanvat',
+    'nhanvatchinh',
+    'hoso',
+    'thongtin',
+    'thongtinnhanvat',
+    'trangthai',
+    'banthan',
+    'eidolonvrmmo',
+    'realworldsim',
+    'differentlife',
     'xianxia',
     'apocalypse',
-    'kairoStudio',
+    'kairostudio',
     'qidian',
-    'worldState',
-  ]) {
-    const sub = root[subKey];
-    if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
-      containers.push(sub as Record<string, unknown>);
+    'onepiece',
+    'worldstate',
+  ]);
+  const nonMcSubKeyRe =
+    /^(?:companions?|party|crew|crewmembers?|dongdoi|npcs?|npclist|relationships?|quanhe|affection|haocam|harem|allies|friends?|enemies|factions?|quests?|inventory|items?|skills?|world|map|locations?)$/i;
+
+  for (const [k, v] of Object.entries(root)) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    const compact = normalizeMemoryTextKey(k).replace(/\s+/g, '');
+    if (prioritySubKeys.has(compact)) {
+      containers.push(v as Record<string, unknown>);
     }
   }
-  const nameKeys = [
-    'mcName',
-    'playerName',
-    'protagonistName',
-    'characterName',
-    'tenNhanVat',
-    'hoTen',
+  // Secondary scan of other top-level nested objects (excluding NPC/companion/inventory boxes)
+  for (const [k, v] of Object.entries(root)) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    const compact = normalizeMemoryTextKey(k).replace(/\s+/g, '');
+    if (prioritySubKeys.has(compact) || nonMcSubKeyRe.test(compact)) continue;
+    containers.push(v as Record<string, unknown>);
+  }
+
+  const nameKeySet = new Set([
+    'mcname',
+    'playername',
+    'protagonistname',
+    'charactername',
+    'tennhanvat',
+    'tennhanvatchinh',
+    'hoten',
+    'tenmc',
+    'tennguoichoi',
     'name',
     'ten',
     'ign',
-  ];
+  ]);
   for (const box of containers) {
-    for (const nk of nameKeys) {
-      const val = box[nk];
+    for (const [k, val] of Object.entries(box)) {
+      const compactKey = normalizeMemoryTextKey(k).replace(/\s+/g, '');
+      if (!nameKeySet.has(compactKey)) continue;
       if (isCleanNameString(val)) {
         return val.trim();
       }
@@ -3601,7 +3777,7 @@ export function sanitizeMicroJournalEntry(
   const rawBullets = Array.isArray(raw.bullets)
     ? raw.bullets.map((b) => cleanJournalSummaryArtifactText(String(b || '')))
     : raw.bullets;
-  const bullets = sanitizeScratchpadShortList(rawBullets, 10, 960);
+  const bullets = sanitizeScratchpadShortList(rawBullets, 10, 1250);
   if (!bullets.length) return null;
 
   return {
@@ -3653,7 +3829,7 @@ export function sanitizeMacroJournalEntry(
 
   const summary = trimCleanMultiline(
     cleanJournalSummaryArtifactText(String(raw.summary || '')),
-    18000,
+    28000,
   );
   if (summary.length < 10) return null;
 
@@ -4113,8 +4289,9 @@ const SPEAKER_COLON_DIALOGUE_RE = new RegExp(
   'gu',
 );
 
+// Lookbehind-free mid-sentence proper-name matcher (full Safari/iOS WebView compatibility)
 const MID_SENTENCE_PROPER_NAME_RE = new RegExp(
-  `(?:(?<=[\\p{Ll}0-9]\\s)|(?<=[,;]\\s))(${PROPER_NAME_PHRASE_PATTERN})(?=$|[\\s,.;:!?…—–\\-"”’')\\]»])`,
+  `(?:[\\p{Ll}0-9]\\s+|[,;]\\s+)(${PROPER_NAME_PHRASE_PATTERN})(?=$|[\\s,.;:!?…—–\\-"”’')\\]»])`,
   'gu',
 );
 
@@ -4516,10 +4693,7 @@ export function extractLocalWorkingScratchpad(options: {
   const combined = `${cleanUser} ${cleanAssistant}`.trim();
 
   // a) Immediate Goal
-  const sentences = cleanAssistant
-    .split(/(?<=[.!?…])\s+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 16);
+  const sentences = splitSentencesSafe(cleanAssistant).filter((s) => s.length >= 16);
   const goalCueSentence =
     sentences.find((s) =>
       /\b(?:phải|cần|muốn|tìm|đi\s+tới|chuẩn\s*bị|hẹn|quyết\s*định|tiến\s*vào|mục\s*tiêu|nhiệm\s*vụ)\b/i.test(
@@ -4781,7 +4955,7 @@ export function buildLocalMicroJournalEntry(options: {
   } = options;
   const slice = turns.slice(Math.max(0, fromPage - 1), Math.max(0, toPage));
   const maxBullets = Math.max(slice.length + 1, extendedVrMode ? 8 : 6);
-  const maxBulletChars = extendedVrMode ? 920 : 820;
+  const maxBulletChars = extendedVrMode ? 1150 : 960;
   const bullets: string[] = [];
   const allActors = new Set<string>();
 
@@ -4793,8 +4967,8 @@ export function buildLocalMicroJournalEntry(options: {
       t.assistant || '',
       {
         knownNames,
-        minChars: extendedVrMode ? 340 : 250,
-        maxChars: extendedVrMode ? 480 : 350,
+        minChars: extendedVrMode ? 460 : 400,
+        maxChars: extendedVrMode ? 640 : 550,
       },
     );
     const cleanUser = cleanNarrativePreserveParagraphs(t.user || '')
@@ -4808,8 +4982,8 @@ export function buildLocalMicroJournalEntry(options: {
         cleanAssist ||
         extractPagePlotSummaryPreserveParagraphs(cleanUser, {
           knownNames,
-          minChars: 140,
-          maxChars: 280,
+          minChars: 160,
+          maxChars: 320,
         });
       if (body) {
         bullets.push(`Trang ${pageNum}: ${body}`);
@@ -4846,7 +5020,7 @@ export function buildLocalMacroChapterSummary(options: {
     .map((m) => {
       const cleanedLines = (m.bullets || [])
         .map((b) =>
-          cleanNarrativePreserveParagraphs(b)
+          cleanJournalSummaryArtifactText(cleanNarrativePreserveParagraphs(b))
             .replace(/\s+/g, ' ')
             .trim(),
         )
@@ -4864,7 +5038,7 @@ export function buildLocalMacroChapterSummary(options: {
     title: `Chương ${options.chapterIndex} (Tr. ${fromPage}–${toPage})`,
     summary: trimCleanMultiline(
       stageBlocks || `Tổng hợp diễn biến từ Trang ${fromPage} đến Trang ${toPage}.`,
-      18000,
+      28000,
     ),
     sourceMicros: ordered,
     createdAt: Date.now(),
@@ -4882,6 +5056,7 @@ export interface LongTermMemorySearchHit {
   bm25Score: number;
   metadataBoost: number;
   source: 'hybrid' | 'bm25_keyword';
+  isAdjacentNeighbor?: boolean;
 }
 
 const NON_LOCATION_EXACT_KEYS = new Set([
@@ -4907,6 +5082,10 @@ const NON_LOCATION_EXACT_KEYS = new Set([
   'tap dich',
   'khong ro',
   'chua ro',
+  'chua ro vi tri',
+  'chua ro dia diem',
+  'chua co vi tri',
+  'khong ro vi tri',
   'khong ro dia diem',
   'chua xac dinh',
   'khong co',
@@ -4915,6 +5094,9 @@ const NON_LOCATION_EXACT_KEYS = new Set([
   'undefined',
   'n a',
 ]);
+
+const NON_LOCATION_BIO_OR_TITLE_RE =
+  /\b(?:truy\s*nã|mức\s*truy\s*nã|tiền\s*thưởng|beli|belly|hải\s*tặc\s*độc\s*hành|độc\s*hành|người\s*sở\s*hữu|sở\s*hữu|trái\s*ác\s*quỷ|thức\s*tỉnh|hệ\s*(?:zoan|logia|paramecia)|haki\s*(?:bá\s*vương|vũ\s*trang|quan\s*sát)|cảnh\s*giới|tu\s*vi|cấp\s*độ|danh\s*hiệu|thân\s*phận|chức\s*danh|nghề\s*nghiệp|vai\s*trò|thành\s*viên\s*băng|thuyền\s*trưởng\s*băng|sức\s*mạnh|chiến\s*lực|tỷ\s*(?:beli|belly)|triệu\s*(?:beli|belly)|hp\s*[:/]|mp\s*[:/]|đang\s*đi\s*cùng|đạo\s*lữ|người\s*yêu|bà\s*xã|phu\s*quân)\b/iu;
 
 export function isInvalidProfessionOrStatusLocation(
   raw?: string | null,
@@ -4930,14 +5112,20 @@ export function isInvalidProfessionOrStatusLocation(
   const norm = normalizeMemoryTextKey(stripped);
   if (!norm || norm.length < 2) return true;
   if (NON_LOCATION_EXACT_KEYS.has(norm)) return true;
+  if (NON_LOCATION_BIO_OR_TITLE_RE.test(stripped)) return true;
   if (
-    /^(?:nghe\s+nghiep|than\s+phan|chuc\s+nghiep|cong\s+viec)\b/.test(
+    /^(?:nghe\s+nghiep|than\s+phan|chuc\s+nghiep|cong\s+viec|danh\s+hieu|canh\s+gioi|tu\s+vi|trang\s+thai)\b/.test(
       normalizeMemoryTextKey(str),
     )
   ) {
     return true;
   }
   if (/^that\s+nghiep\b/.test(norm)) return true;
+  // Reject long biography/status sentences (> 96 chars or > 11 words with sentence punctuation)
+  const wordCount = norm.split(' ').filter(Boolean).length;
+  if (stripped.length > 96 || (wordCount > 11 && /[·•.!?]/.test(stripped))) {
+    return true;
+  }
   return false;
 }
 
@@ -5446,14 +5634,16 @@ export function hybridRetrieveLongTermMemories(options: {
   maxPageInclusive: number;
   topK?: number;
   maxChars?: number;
+  includeAdjacentNeighbors?: boolean;
 }): LongTermMemorySearchHit[] {
   const {
     shards,
     queryText,
     queryVector,
     maxPageInclusive,
-    topK = 4,
-    maxChars = 2050,
+    topK = 8,
+    maxChars = 5200,
+    includeAdjacentNeighbors = true,
   } = options;
   if (maxPageInclusive < 1 || !Array.isArray(shards) || shards.length === 0) {
     return [];
@@ -5550,8 +5740,8 @@ export function hybridRetrieveLongTermMemories(options: {
       : bm25Score * 0.56 + metadataBoost * 0.30 + impNorm * 0.14;
 
     const passesRelevanceGate = hasComparableVector
-      ? cosineScore >= 0.52 || bm25Score >= 0.22 || metadataBoost >= 0.20
-      : bm25Score >= 0.18 || metadataBoost >= 0.20;
+      ? cosineScore >= 0.48 || bm25Score >= 0.18 || metadataBoost >= 0.18
+      : bm25Score >= 0.16 || metadataBoost >= 0.18;
 
     if (!passesRelevanceGate) continue;
 
@@ -5572,21 +5762,121 @@ export function hybridRetrieveLongTermMemories(options: {
       b.shard.pageNumber - a.shard.pageNumber,
   );
 
-  // Pack strictly topK shards within ~600 tokens (~2,050 chars)
+  // Pack Top-K primary shards within budget (leaving room for adjacent continuity neighbors)
+  const estimateHitChars = (shard: LongTermMemoryShard) =>
+    shard.content.length +
+    (shard.location?.length || 0) +
+    (shard.npcs?.join(', ').length || 0) +
+    48;
+
+  const primaryBudget = includeAdjacentNeighbors
+    ? Math.floor(maxChars * 0.78)
+    : maxChars;
   const picked: LongTermMemorySearchHit[] = [];
+  const pickedIds = new Set<string>();
   let charAcc = 64;
   for (const hit of scored) {
     if (picked.length >= topK) break;
-    const estLineChars =
-      hit.shard.content.length +
-      (hit.shard.location?.length || 0) +
-      (hit.shard.npcs?.join(', ').length || 0) +
-      42;
-    if (picked.length > 0 && charAcc + estLineChars > maxChars) continue;
+    const estLineChars = estimateHitChars(hit.shard);
+    if (picked.length > 0 && charAcc + estLineChars > primaryBudget) continue;
     picked.push(hit);
+    pickedIds.add(hit.shard.id);
     charAcc += estLineChars;
   }
-  return picked;
+
+  if (!includeAdjacentNeighbors || picked.length === 0) {
+    return picked;
+  }
+
+  // Group eligible shards by pageNumber for O(1) adjacent neighbor lookup (`page + 1` preferred, else `page - 1`)
+  const shardsByPage = new Map<number, LongTermMemoryShard[]>();
+  for (const s of eligible) {
+    const bucket = shardsByPage.get(s.pageNumber);
+    if (bucket) bucket.push(s);
+    else shardsByPage.set(s.pageNumber, [s]);
+  }
+
+  const getTagSet = (s: LongTermMemoryShard): Set<string> => {
+    const out = new Set<string>();
+    for (const raw of [s.location || '', ...(s.npcs || []), ...(s.keywords || [])]) {
+      const k = normalizeMemoryTextKey(raw);
+      if (k.length >= 2) out.add(k);
+    }
+    return out;
+  };
+
+  const scoreNeighborAffinity = (anchor: LongTermMemoryShard, cand: LongTermMemoryShard): number => {
+    const anchorTags = getTagSet(anchor);
+    let overlap = 0;
+    for (const tag of getTagSet(cand)) {
+      if (anchorTags.has(tag)) overlap += 1;
+    }
+    return overlap * 10 + (cand.importance || 3);
+  };
+
+  const maxNeighborsToAdd = Math.min(4, Math.max(2, Math.floor(topK / 2)));
+  const attachedByAnchorId = new Map<string, { before?: LongTermMemorySearchHit; after?: LongTermMemorySearchHit }>();
+  let addedNeighbors = 0;
+
+  for (const anchorHit of picked) {
+    if (addedNeighbors >= maxNeighborsToAdd) break;
+    const anchorPage = anchorHit.shard.pageNumber;
+    const candidatePages = [anchorPage + 1, anchorPage - 1].filter(
+      (p) => p >= 1 && p <= maxPageInclusive,
+    );
+
+    let chosenNeighbor: LongTermMemoryShard | null = null;
+    for (const targetPage of candidatePages) {
+      const pageShards = (shardsByPage.get(targetPage) || []).filter(
+        (cand) => !pickedIds.has(cand.id),
+      );
+      if (!pageShards.length) continue;
+      pageShards.sort(
+        (a, b) =>
+          scoreNeighborAffinity(anchorHit.shard, b) -
+            scoreNeighborAffinity(anchorHit.shard, a) ||
+          (b.importance || 3) - (a.importance || 3),
+      );
+      const best = pageShards[0];
+      const estChars = estimateHitChars(best);
+      if (charAcc + estChars <= maxChars) {
+        chosenNeighbor = best;
+        break;
+      }
+    }
+
+    if (!chosenNeighbor) continue;
+    pickedIds.add(chosenNeighbor.id);
+    charAcc += estimateHitChars(chosenNeighbor);
+    addedNeighbors += 1;
+
+    const neighborHit: LongTermMemorySearchHit = {
+      shard: chosenNeighbor,
+      score: Math.max(0.05, anchorHit.score * 0.92),
+      cosineScore: 0,
+      bm25Score: 0,
+      metadataBoost: 0,
+      source: anchorHit.source,
+      isAdjacentNeighbor: true,
+    };
+    const slot = attachedByAnchorId.get(anchorHit.shard.id) || {};
+    if (chosenNeighbor.pageNumber < anchorPage) {
+      slot.before = neighborHit;
+    } else {
+      slot.after = neighborHit;
+    }
+    attachedByAnchorId.set(anchorHit.shard.id, slot);
+  }
+
+  // Emit primary hits with their adjacent neighbor placed immediately before (page - 1) or after (page + 1)
+  const expanded: LongTermMemorySearchHit[] = [];
+  for (const anchorHit of picked) {
+    const slot = attachedByAnchorId.get(anchorHit.shard.id);
+    if (slot?.before) expanded.push(slot.before);
+    expanded.push(anchorHit);
+    if (slot?.after) expanded.push(slot.after);
+  }
+  return expanded;
 }
 
 export function buildHybridLongTermRagPromptBlock(
@@ -5598,22 +5888,24 @@ export function buildHybridLongTermRagPromptBlock(
   },
 ): string {
   if (!hits || hits.length === 0) return '';
-  const maxItems = options?.maxItems ?? (options?.extendedVrMode ? 8 : 4);
+  const maxItems = options?.maxItems ?? (options?.extendedVrMode ? 14 : 12);
   const maxShardChars =
-    options?.maxShardChars ?? (options?.extendedVrMode ? 1350 : 820);
-  const lines = hits.slice(0, maxItems).map((h) => {
+    options?.maxShardChars ?? (options?.extendedVrMode ? 1350 : 900);
+  const sliced = hits.slice(0, maxItems);
+  const lines = sliced.map((h) => {
     const s = h.shard;
+    const adjTag = h.isAdjacentNeighbor ? ' · Liền kề' : '';
     const locTag = s.location ? ` [${s.location}]` : '';
     const npcTag = s.npcs && s.npcs.length > 0 ? ` (${s.npcs.slice(0, 4).join(', ')})` : '';
-    return `- [Tr. ${s.pageNumber}]${locTag}${npcTag}: ${trimCleanMultiline(s.content, maxShardChars)}`;
+    return `- [Tr. ${s.pageNumber}${adjTag}]${locTag}${npcTag}: ${trimCleanMultiline(s.content, maxShardChars)}`;
   });
   return [
     options?.extendedVrMode
-      ? `[KÝ ỨC DÀI HẠN ĐƯỢC GỢI NHỚ (CHẾ ĐỘ VRMMO MỞ RỘNG x2 · TOP ${Math.min(maxItems, hits.length)})]`
-      : '[KÝ ỨC DÀI HẠN ĐƯỢC GỢI NHỚ]',
+      ? `[KÝ ỨC DÀI HẠN ĐƯỢC GỢI NHỚ (CHẾ ĐỘ VRMMO MỞ RỘNG x2 · TOP ${sliced.length})]`
+      : `[KÝ ỨC DÀI HẠN ĐƯỢC GỢI NHỚ (TOP ${sliced.length} MẢNH + MẠCH LIỀN KỀ)]`,
     options?.extendedVrMode
       ? '(Chuỗi nhiệm vụ ẩn, trang bị/pháp bảo & phẩm cấp, công pháp/kỹ năng, giao dịch, tổ đội/bang hội, danh vọng và quan hệ VR/IRL liên quan trực tiếp tới bối cảnh hiện tại):'
-      : '(Các sự kiện, lời hứa, vật phẩm hoặc bí mật cũ liên quan trực tiếp tới bối cảnh/hành động hiện tại):',
+      : '(Các sự kiện, lời hứa, vật phẩm, bí mật và mạch trước/sau liền kề liên quan trực tiếp tới bối cảnh/hành động hiện tại):',
     ...lines,
   ].join('\n');
 }
@@ -5625,29 +5917,1201 @@ export function buildHybridLongTermRagPromptBlock(
 export const MAX_DYNAMIC_NPC_DOSSIERS = 48;
 export const MAX_NPC_SNAPSHOTS_PER_DOSSIER = 24;
 
+export const UNKNOWN_NPC_LOCATION_LABEL = 'Chưa rõ vị trí';
+
+const NPC_DOSSIER_SCHEMA_KEY_STOPWORDS = new Set([
+  'name',
+  'ten',
+  'location',
+  'vitri',
+  'diadiem',
+  'status',
+  'trangthai',
+  'role',
+  'vaitro',
+  'relation',
+  'relationship',
+  'quanhe',
+  'level',
+  'capdo',
+  'realm',
+  'canhgioi',
+  'title',
+  'chucdanh',
+  'hp',
+  'mp',
+  'sp',
+  'exp',
+  'xp',
+  'gold',
+  'money',
+  'belly',
+  'beli',
+  'bounty',
+  'inventory',
+  'skills',
+  'stats',
+  'attributes',
+  'equipment',
+  'notes',
+  'note',
+  'summary',
+  'description',
+  'age',
+  'gender',
+  'race',
+  'faction',
+  'guild',
+  'rank',
+  'class',
+  'job',
+  'affection',
+  'haocam',
+  'bond',
+  'loyalty',
+  'trust',
+  'mood',
+  'state',
+  'id',
+  'uid',
+  'key',
+  'type',
+  'value',
+  'count',
+  'max',
+  'min',
+  'current',
+  'total',
+]);
+
+// Absolute non-NPC entities: Devil Fruits, skills, ships, locations, organizations, rarities & common Vietnamese words
+const NON_NPC_DOMAIN_AND_GARBAGE_EXACT = new Set([
+  'cai',
+  'loi',
+  'phat',
+  'nhiet',
+  'cuoc',
+  'tac',
+  'than',
+  'chung',
+  'kinh',
+  'vay',
+  'doc',
+  'do doc',
+  'model',
+  'tori',
+  'tori tori',
+  'yatagarasu',
+  'karasu',
+  'karasu bunshin',
+  'bunshin',
+  'jolly roger',
+  'jolly',
+  'pacifista',
+  'amazon lily',
+  'amazon',
+  'lily',
+  'kuja',
+  'grove',
+  'vanh dai tinh',
+  'vanh dai',
+  'cay duong thu',
+  'duong thu',
+  'yarukiman',
+  'quyen the',
+  'thuong pham',
+  'cuc pham',
+  'ha pham',
+  'trung pham',
+  'than thoai',
+  'marineford',
+  'impel down',
+  'chinh quyen the gioi',
+  'chinh phu the gioi',
+  'hai quan',
+  'long cung',
+  'long cung thanh',
+  'cung dien ryugu',
+  'ryugu',
+  'sabaody',
+  'quan dao sabaody',
+  'dao nguoi ca',
+  'enies lobby',
+  'water 7',
+  'wano',
+  'wano quoc',
+  'dressrosa',
+  'alabasta',
+  'skypiea',
+  'punk hazard',
+  'whole cake',
+  'elbaf',
+  'mariejois',
+  'mary geoise',
+  'red line',
+  'grand line',
+  'calm belt',
+  'tan the gioi',
+  'dai hai trinh',
+  'thousand sunny',
+  'going merry',
+  'moby dick',
+  'oro jackson',
+  'red force',
+  'haki',
+  'zoan',
+  'logia',
+  'paramecia',
+  'trai ac quy',
+  'thuc tinh',
+  'that vu hai',
+  'tu hoang',
+  'ngu lao tinh',
+  'thien long nhan',
+  'cach mang quan',
+  'quan cach mang',
+  'hai tac',
+  'bang mu rom',
+  'mu rom',
+  'nguoi ca',
+  'tien ca',
+  // Common Vietnamese capitalized sentence-start words & ordinary nouns/adjectives/verbs
+  'anh',
+  'bong',
+  'tieng',
+  'con',
+  'ngon',
+  'dong',
+  'lan',
+  'bau',
+  'khi',
+  'hoi',
+  'suc',
+  'luc',
+  'don',
+  'chieu',
+  'kiem',
+  'dao',
+  'thuong',
+  'mui',
+  'buoc',
+  'mat',
+  'tay',
+  'chan',
+  'dau',
+  'vai',
+  'nguc',
+  'tim',
+  'mau',
+  'nuoc',
+  'lua',
+  'gio',
+  'set',
+  'dat',
+  'troi',
+  'bien',
+  'song',
+  'may',
+  'mua',
+  'dem',
+  'ngay',
+  'sang',
+  'chieu',
+  'toi',
+  'noi',
+  'cho',
+  'phia',
+  'ben',
+  'tren',
+  'duoi',
+  'trong',
+  'ngoai',
+  'giua',
+  'truoc',
+  'sau',
+  'canh',
+  'gan',
+  'xa',
+  'moi',
+  'tat',
+  'tung',
+  'nhieu',
+  'hon',
+  'kem',
+  'rat',
+  'qua',
+  'that',
+  'chi',
+  'da',
+  'dang',
+  'se',
+  'van',
+  'cu',
+  'lien',
+  'chot',
+  'dot',
+  'bay',
+  'nay',
+  'mai',
+  'xua',
+  'lon',
+  'nho',
+  'cao',
+  'thap',
+  'dai',
+  'ngan',
+  'manh',
+  'yeu',
+  'nhanh',
+  'cham',
+  'nong',
+  'lanh',
+  'trang',
+  'den',
+  'xanh',
+  'vang',
+  'xam',
+  'bac',
+  'ngoc',
+  'sat',
+  'thep',
+  'cat',
+  'bui',
+  'khoi',
+  'suong',
+  'tuyet',
+  'bang',
+  'bao',
+  'giong',
+  'sam',
+  'chop',
+  'tran',
+  'buoi',
+  'chuong',
+  'phan',
+  'muc',
+  'khung',
+  'hop',
+  'tui',
+  'ruong',
+  'kho',
+  'cua',
+  'cong',
+  'tuong',
+  'san',
+  'cau',
+  'duong',
+  'pho',
+  'vuon',
+  'phong',
+  'sanh',
+  'dien',
+  'thap',
+  'thanh',
+  'lang',
+  'thi',
+  'quan',
+  'huyen',
+  'tinh',
+  'vinh',
+  'cang',
+  'tau',
+  'thuyen',
+  'buom',
+  'cot',
+  'neo',
+  'bai',
+  'nui',
+  'doi',
+  'rung',
+  'cay',
+  'hoa',
+  'goc',
+  'hang',
+  'vuc',
+  'suoi',
+  'thac',
+  'dam',
+  'lay',
+  'thien',
+  'dia',
+  'nhan',
+  'quy',
+  'tien',
+  'vuong',
+  'hoang',
+  'hau',
+  'soai',
+  'binh',
+  'linh',
+  'doan',
+  'hoi',
+  'phai',
+  'tong',
+  'mon',
+  'gia',
+  'toc',
+  'nha',
+  'nguoi',
+  'khach',
+  'chu',
+  'thay',
+  'tro',
+  'ban',
+  'thu',
+  'dich',
+  'ngai',
+  'han',
+  'nang',
+  'chang',
+  'thiep',
+  'tram',
+  'chinh',
+  'nhung',
+  'tuy',
+  'boi',
+  'nen',
+  'neu',
+  'cung',
+  'voi',
+  'hay',
+  'hoac',
+  'deu',
+  'lai',
+  'nua',
+  'them',
+  'bot',
+  'thoi',
+  'luon',
+  'danh',
+  'von',
+  'thuc',
+  'hien',
+  'bat',
+  'ngo',
+  'hinh',
+  'khac',
+  'dac',
+  'biet',
+  'nguy',
+  'hiem',
+  'khung',
+  'khiep',
+  'tuyet',
+  'hoan',
+  'hao',
+  'toan',
+  'rieng',
+  'dung',
+  'sai',
+  'tot',
+  'xau',
+  'dep',
+  'song',
+  'chet',
+  'sinh',
+  'nhin',
+  'nghe',
+  'hieu',
+  'nghi',
+  'muon',
+  'phai',
+  'can',
+  'khong',
+  'chua',
+  'the',
+  'nao',
+  'sao',
+  'day',
+  'kia',
+  'roi',
+  'xong',
+  'het',
+  'the gioi',
+  'hien tai',
+  'tinh hinh',
+  'tinh trang',
+  'trang thai',
+  'hau dai',
+  'thong so',
+  'chi tiet',
+  'ket qua',
+  'muc tieu',
+  'nhiem vu',
+  'su kien',
+  'bi mat',
+  'kho bau',
+  'truyen thuyet',
+  'thoi dai',
+  'thoi gian',
+  'khong gian',
+  'khi tuc',
+  'ap luc',
+  'uy ap',
+  'sat khi',
+  'linh khi',
+  'cuoc chien',
+  'tran chien',
+  'dai chien',
+  'loi noi',
+  'loi hua',
+  'cai chet',
+  'cai gia',
+  'cai ten',
+  'nhiet do',
+  'nhiet huyet',
+  'kinh hai',
+  'kinh ngac',
+  'kinh hoang',
+  'chung ta',
+  'chung toi',
+  'chung no',
+  'chung han',
+]);
+
+// Regex rejecting Devil Fruits, techniques, ships, places, organizations, rarities & broken quote fragments
+const NON_NPC_DOMAIN_AND_GARBAGE_RE =
+  /(?:['’"“”`]|^\d|\b(?:trái\s+ác\s+quỷ|model|mô\s*hình|thức\s*tỉnh|bunshin|yatagarasu|karasu|tori\s+tori|gomu\s+gomu|mero\s+mero|gura\s+gura|pika\s+pika|magu\s+magu|hie\s+hie|ope\s+ope|suna\s+suna|mera\s+mera|yami\s+yami|goro\s+goro|hana\s+hana|hito\s+hito|uo\s+uo|haki|nhẫn\s*thuật|công\s*pháp|tâm\s*pháp|chiêu\s*thức|kỹ\s*năng|bí\s*kíp|tuyệt\s*kỹ|hệ\s*(?:zoan|logia|paramecia)|thần\s*thoại|thượng\s*phẩm|cực\s*phẩm|hạ\s*phẩm|trung\s*phẩm|quyền\s*thế|jolly\s*roger|pacifista|vành\s*đai|cây\s*dương\s*thụ|dương\s*thụ|yarukiman|grove|amazon\s*lily|kuja|marineford|impel\s*down|enies\s*lobby|sabaody|thousand\s*sunny|going\s*merry|moby\s*dick|oro\s*jackson|red\s*force|mary\s*geoise|mariejois|long\s*cung|ryugu|red\s*line|grand\s*line|calm\s*belt|chính\s*quyền|chính\s*phủ|hải\s*quân|thế\s*giới|tân\s*thế\s*giới|đại\s*hải\s*trình|quần\s*đảo|hòn\s*đảo|đảo\s+|cung\s*điện|vương\s*quốc|tổng\s*bộ|căn\s*cứ|nhà\s*ngục|ngục\s*tối|thành\s*phố|thị\s*trấn|bến\s*cảng|thương\s*cảng|chiến\s*hạm|hạm\s*đội|con\s*tàu|chiếc\s*tàu|băng\s*hải\s*tặc|băng\s*mũ\s*rơm|bộ\s*tộc|đế\s*chế|liên\s*minh|tổ\s*chức|hiệp\s*hội|công\s*hội|tông\s*môn|học\s*viện|gia\s*tộc|vùng\s*biển|biển\s*(?:đông|tây|nam|bắc|xanh|đỏ)|khu\s*rừng|khu\s*vực|cái\s+|lời\s+|cuộc\s+)\b)/iu;
+
+// Canonical deduplication table for recurring multi-alias characters
+const CANONICAL_NPC_ALIAS_MAP: Record<string, string> = {
+  luffy: 'Monkey D. Luffy',
+  'monkey d luffy': 'Monkey D. Luffy',
+  'monkey d. luffy': 'Monkey D. Luffy',
+  'mu rom luffy': 'Monkey D. Luffy',
+  zoro: 'Roronoa Zoro',
+  'roronoa zoro': 'Roronoa Zoro',
+  chopper: 'Tony Tony Chopper',
+  'tony chopper': 'Tony Tony Chopper',
+  'tony tony chopper': 'Tony Tony Chopper',
+  robin: 'Nico Robin',
+  'nico robin': 'Nico Robin',
+  sanji: 'Vinsmoke Sanji',
+  'vinsmoke sanji': 'Vinsmoke Sanji',
+  nami: 'Nami',
+  usopp: 'Usopp',
+  franky: 'Franky',
+  brook: 'Brook',
+  jinbe: 'Jinbe',
+  jinbei: 'Jinbe',
+  hancock: 'Boa Hancock',
+  'boa hancock': 'Boa Hancock',
+  'nu hoang boa': 'Boa Hancock',
+  'nu hoang hancock': 'Boa Hancock',
+  'nu hoang boa hancock': 'Boa Hancock',
+  'nu hoang hai tac boa': 'Boa Hancock',
+  'nu hoang hai tac hancock': 'Boa Hancock',
+  'nu hoang hai tac boa hancock': 'Boa Hancock',
+  'nu de boa': 'Boa Hancock',
+  'nu de hancock': 'Boa Hancock',
+  'nu de boa hancock': 'Boa Hancock',
+  'xa co boa': 'Boa Hancock',
+  'xa co hancock': 'Boa Hancock',
+  'xa co boa hancock': 'Boa Hancock',
+  rayleigh: 'Silvers Rayleigh',
+  'silvers rayleigh': 'Silvers Rayleigh',
+  'vua bong toi rayleigh': 'Silvers Rayleigh',
+  'vua bong toi silvers rayleigh': 'Silvers Rayleigh',
+  sakazuki: 'Akainu / Sakazuki',
+  akainu: 'Akainu / Sakazuki',
+  'akainu sakazuki': 'Akainu / Sakazuki',
+  'doc sakazuki': 'Akainu / Sakazuki',
+  'do doc sakazuki': 'Akainu / Sakazuki',
+  'thuy su do doc sakazuki': 'Akainu / Sakazuki',
+  'do doc akainu': 'Akainu / Sakazuki',
+  'thuy su do doc akainu': 'Akainu / Sakazuki',
+  kizaru: 'Kizaru / Borsalino',
+  borsalino: 'Kizaru / Borsalino',
+  'kizaru borsalino': 'Kizaru / Borsalino',
+  'doc kizaru': 'Kizaru / Borsalino',
+  'do doc kizaru': 'Kizaru / Borsalino',
+  'do doc borsalino': 'Kizaru / Borsalino',
+  aokiji: 'Aokiji / Kuzan',
+  kuzan: 'Aokiji / Kuzan',
+  'aokiji kuzan': 'Aokiji / Kuzan',
+  'doc aokiji': 'Aokiji / Kuzan',
+  'do doc aokiji': 'Aokiji / Kuzan',
+  'do doc kuzan': 'Aokiji / Kuzan',
+  neptune: 'Vua Neptune',
+  'vua neptune': 'Vua Neptune',
+  'vua nguoi ca neptune': 'Vua Neptune',
+  shirahoshi: 'Công chúa Shirahoshi',
+  'cong chua shirahoshi': 'Công chúa Shirahoshi',
+  'cong chua tien ca shirahoshi': 'Công chúa Shirahoshi',
+  sengoku: 'Sengoku',
+  'thuy su do doc sengoku': 'Sengoku',
+  garp: 'Monkey D. Garp',
+  'monkey d garp': 'Monkey D. Garp',
+  'pho do doc garp': 'Monkey D. Garp',
+  mihawk: 'Dracule Mihawk',
+  'dracule mihawk': 'Dracule Mihawk',
+  shanks: 'Shanks',
+  'toc do shanks': 'Shanks',
+  roger: 'Gol D. Roger',
+  'gol d roger': 'Gol D. Roger',
+  'vua hai tac roger': 'Gol D. Roger',
+  ace: 'Portgas D. Ace',
+  'portgas d ace': 'Portgas D. Ace',
+  law: 'Trafalgar Law',
+  'trafalgar law': 'Trafalgar Law',
+  'trafalgar d water law': 'Trafalgar Law',
+  doflamingo: 'Donquixote Doflamingo',
+  'donquixote doflamingo': 'Donquixote Doflamingo',
+  kuma: 'Bartholomew Kuma',
+  'bartholomew kuma': 'Bartholomew Kuma',
+  shakky: 'Shakky',
+  gloriosa: 'Gloriosa',
+  nyon: 'Bà Nyon',
+  sandersonia: 'Boa Sandersonia',
+  'boa sandersonia': 'Boa Sandersonia',
+  marigold: 'Boa Marigold',
+  'boa marigold': 'Boa Marigold',
+};
+
+// Ordered longest-compound-first so multi-word titles like "Nữ Hoàng Hải Tặc " or "Thủy Sư Đô Đốc " strip cleanly
+const BROKEN_TITLE_PREFIX_STRIP_RE =
+  /^(?:nữ\s+hoàng\s+hải\s+tặc|nữ\s+đế\s+hải\s+tặc|vua\s+hải\s+tặc|vua\s+bóng\s+tối|vua\s+người\s+cá|công\s+chúa\s+tiên\s+cá|công\s+chúa\s+người\s+cá|hoàng\s+đế\s+hải\s+tặc|thủy\s+sư\s+đô\s+đốc(?:\s+hải\s+quân)?|phó\s+đô\s+đốc(?:\s+hải\s+quân)?|chuẩn\s+đô\s+đốc(?:\s+hải\s+quân)?|đại\s+đô\s+đốc|đô\s+đốc(?:\s+hải\s+quân)?|đại\s+tướng(?:\s+hải\s+quân)?|đại\s+tá(?:\s+hải\s+quân)?|trung\s+tá|thiếu\s+tá|phó\s+thuyền\s+trưởng|thuyền\s+trưởng(?:\s+hải\s+tặc)?|tứ\s+hoàng|thất\s+vũ\s+hải|ngũ\s+lão\s+tinh|siêu\s+tân\s+tinh|đại\s+trưởng\s+lão|xà\s+cơ|nữ\s+hoàng|nữ\s+đế|hoàng\s+hậu|quốc\s+vương|hoàng\s+đế|vua|công\s+chúa|hoàng\s+tử|thái\s+tử|vương\s+tử|đội\s+trưởng|tướng\s+quân|tiến\s+sĩ|bác\s+sĩ|giáo\s+sư|sư\s+phụ|trưởng\s+lão|tông\s+chủ|bang\s+chủ|giáo\s+chủ|môn\s+chủ|điện\s+chủ|cung\s+chủ|thành\s+chủ|đảo\s+chủ|tộc\s+trưởng|hiệu\s+trưởng|thủ\s+lĩnh|lãnh\s+chúa|công\s+tước|hầu\s+tước|bá\s+tước|tử\s+tước|nam\s+tước|thánh\s+nữ|thần\s+nữ|ma\s+vương|quỷ\s+vương|kiếm\s+thánh|kiếm\s+vương|võ\s+thánh|đại\s+sư|tiên\s+tử|ma\s+tôn|đạo\s+tôn|thiên\s+đế|thiên\s+tôn|nhà\s+khảo\s+cổ|thợ\s+đóng\s+tàu|kiếm\s+sĩ|hoa\s+tiêu|xạ\s+thủ|đầu\s+bếp|nhạc\s+công|thiếu\s+gia|tiểu\s+thư|công\s+tử|phu\s+nhân|lão\s+gia|lão\s+bà|bà\s+lão|hải\s+tặc|hải\s+quân|đốc)\s+/iu;
+
+const PURE_NPC_TITLE_ONLY_RE =
+  /^(?:nữ\s+hoàng\s+hải\s+tặc|nữ\s+đế\s+hải\s+tặc|vua\s+hải\s+tặc|vua\s+bóng\s+tối|vua\s+người\s+cá|công\s+chúa\s+tiên\s+cá|thủy\s+sư\s+đô\s+đốc(?:\s+hải\s+quân)?|phó\s+đô\s+đốc(?:\s+hải\s+quân)?|đô\s+đốc(?:\s+hải\s+quân)?|phó\s+thuyền\s+trưởng|thuyền\s+trưởng(?:\s+hải\s+tặc)?|tứ\s+hoàng|thất\s+vũ\s+hải|ngũ\s+lão\s+tinh|siêu\s+tân\s+tinh|xà\s+cơ|nữ\s+hoàng|nữ\s+đế|hoàng\s+hậu|quốc\s+vương|hoàng\s+đế|vua|công\s+chúa|hoàng\s+tử|thái\s+tử|vương\s+tử|đội\s+trưởng|tướng\s+quân|đại\s+tướng|tiến\s+sĩ|bác\s+sĩ|sư\s+phụ|trưởng\s+lão|tông\s+chủ|bang\s+chủ|giáo\s+chủ|hiệu\s+trưởng|tộc\s+trưởng|thủ\s+lĩnh|lãnh\s+chúa)$/iu;
+
+function stripLeadingNpcTitlePrefix(raw: string): string {
+  let cur = String(raw || '').trim();
+  for (let i = 0; i < 3; i += 1) {
+    const next = cur.replace(BROKEN_TITLE_PREFIX_STRIP_RE, '').trim();
+    if (!next || next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+const MC_EPITHET_STOP_TOKENS = new Set([
+  'qua',
+  'than',
+  'dai',
+  'nhan',
+  'vua',
+  'hai',
+  'tac',
+  'thuyen',
+  'truong',
+  'do',
+  'doc',
+  'ngai',
+  'ten',
+  'ke',
+  'chua',
+  'chu',
+  'de',
+  'vuong',
+  'ton',
+  'su',
+  'phu',
+  'tien',
+  'ma',
+  'quy',
+  'thanh',
+  'hoang',
+  'cong',
+  'tu',
+  'thieu',
+  'gia',
+  'lao',
+  'to',
+  'cao',
+  'thu',
+]);
+
+function buildMcCoreTokenSet(options?: {
+  mcName?: string;
+  mvuState?: unknown;
+  extraAliases?: string[];
+}): Set<string> {
+  const out = new Set<string>();
+  const rawNames = [
+    options?.mcName || '',
+    extractMcNameFromMvuState(options?.mvuState),
+    ...(options?.extraAliases || []),
+  ];
+  for (const raw of rawNames) {
+    const rawStr = String(raw || '').trim();
+    if (!rawStr) continue;
+    // Split compound strings like "Jin — Quạ Thần" or "Quạ Thần (Jin)" into clean segments
+    const segments = rawStr
+      .split(/[()[\]—–\-·|/,;:]+/)
+      .map((s) => s.replace(/['’"“”`*_]+/g, ' ').replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    const allPieces = [
+      rawStr.replace(/\([^)]*\)/g, ' ').replace(/['’"“”`*_]+/g, ' ').replace(/\s+/g, ' ').trim(),
+      ...segments,
+    ];
+    for (const piece of allPieces) {
+      const norm = normalizeMemoryTextKey(piece);
+      if (!norm || norm.length < 2) continue;
+      out.add(norm);
+      const parts = norm.split(' ').filter((p) => p.length >= 2);
+      if (parts.length === 1) {
+        if (!MC_EPITHET_STOP_TOKENS.has(parts[0])) {
+          out.add(parts[0]);
+        }
+      } else if (parts.length >= 2) {
+        const last = parts[parts.length - 1];
+        if (last.length >= 2 && !MC_EPITHET_STOP_TOKENS.has(last)) {
+          out.add(last);
+        }
+        const first = parts[0];
+        if (first.length >= 3 && !MC_EPITHET_STOP_TOKENS.has(first)) {
+          out.add(first);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function isMcNameOrVariant(
+  rawName: string,
+  mcKeys: Set<string>,
+  mcCoreTokens?: Set<string>,
+): boolean {
+  const clean = String(rawName || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/['’"“”`*_—–\-·|/,;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return true;
+  const norm = normalizeMemoryTextKey(clean);
+  const charKey = normalizeCharacterKey(clean);
+  if (!norm || !charKey) return true;
+  if (mcKeys.has(norm) || mcKeys.has(charKey)) return true;
+
+  const strippedTitle = stripLeadingNpcTitlePrefix(clean);
+  if (strippedTitle) {
+    const stNorm = normalizeMemoryTextKey(strippedTitle);
+    const stKey = normalizeCharacterKey(strippedTitle);
+    if (mcKeys.has(stNorm) || mcKeys.has(stKey)) return true;
+  }
+
+  if (mcCoreTokens && mcCoreTokens.size > 0) {
+    const tokens = norm.split(' ').filter(Boolean);
+    for (const mcTok of mcCoreTokens) {
+      if (!mcTok || mcTok.length < 2) continue;
+      if (mcTok.includes(' ')) {
+        if (norm === mcTok || ` ${norm} `.includes(` ${mcTok} `)) return true;
+      } else {
+        // Exact token-level match blocks "Thần Jin", "Quạ Thần Jin", "Jin đại nhân", "Thần' Jin" while sparing "Jinbe"
+        if (tokens.includes(mcTok)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+const CANONICAL_ALIAS_TARGET_KEYS = new Set(
+  Object.values(CANONICAL_NPC_ALIAS_MAP).map((v) => normalizeMemoryTextKey(v)),
+);
+
+function rankRosterCandidateName(display: string): [number, number, number, number] {
+  const norm = normalizeMemoryTextKey(display);
+  const stripped = stripLeadingNpcTitlePrefix(display);
+  const strippedNorm = normalizeMemoryTextKey(stripped);
+  const isAliasTarget = CANONICAL_ALIAS_TARGET_KEYS.has(norm) ? 1 : 0;
+  const hasLeadingTitle = strippedNorm && strippedNorm !== norm ? 1 : 0;
+  const coreWordCount = strippedNorm ? strippedNorm.split(' ').filter(Boolean).length : 0;
+  return [isAliasTarget, hasLeadingTitle ? 0 : 1, coreWordCount, stripped.length];
+}
+
+function compareRosterRankDesc(
+  a: [number, number, number, number],
+  b: [number, number, number, number],
+): number {
+  for (let i = 0; i < 4; i += 1) {
+    if (b[i] !== a[i]) return b[i] - a[i];
+  }
+  return 0;
+}
+
+function resolveNameAgainstRoster(
+  clean: string,
+  extraRosterNames: string[],
+): string {
+  if (!extraRosterNames.length) return '';
+  const selfNorm = normalizeMemoryTextKey(clean);
+  const selfStripped = stripLeadingNpcTitlePrefix(clean);
+  const selfCoreNorm = normalizeMemoryTextKey(selfStripped) || selfNorm;
+  if (!selfCoreNorm) return '';
+  const selfHasTitle = selfCoreNorm !== selfNorm;
+  const selfCoreTokens = selfCoreNorm.split(' ').filter(Boolean);
+  const selfRank = rankRosterCandidateName(clean);
+
+  // Build normalized & ranked roster candidates (preferring canonical/untitled fuller names)
+  interface RankedRosterEntry {
+    display: string;
+    norm: string;
+    coreNorm: string;
+    coreTokens: string[];
+    slashParts: string[];
+    rank: [number, number, number, number];
+  }
+  const uniqueByNorm = new Map<string, RankedRosterEntry>();
+  for (const rawR of extraRosterNames) {
+    const rClean = trimClean(
+      String(rawR || '')
+        .replace(/^[-•*]\s*/, '')
+        .replace(/\([^)]*\)/g, '')
+        .replace(/[*_`]+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim(),
+      64,
+    );
+    if (!rClean) continue;
+    const rNorm = normalizeMemoryTextKey(rClean);
+    if (!rNorm) continue;
+    const rStripped = stripLeadingNpcTitlePrefix(rClean);
+    const rCoreNorm = normalizeMemoryTextKey(rStripped) || rNorm;
+    if (!rCoreNorm || PURE_NPC_TITLE_ONLY_RE.test(rClean)) continue;
+    // Map through CANONICAL_NPC_ALIAS_MAP if possible so roster itself reflects canonical full names
+    const mapped =
+      CANONICAL_NPC_ALIAS_MAP[rNorm] ||
+      CANONICAL_NPC_ALIAS_MAP[rCoreNorm] ||
+      rClean;
+    const mNorm = normalizeMemoryTextKey(mapped);
+    if (!mNorm || uniqueByNorm.has(mNorm)) continue;
+    const mStripped = stripLeadingNpcTitlePrefix(mapped);
+    const mCoreNorm = normalizeMemoryTextKey(mStripped) || mNorm;
+    const slashParts = mapped
+      .split('/')
+      .map((p) => normalizeMemoryTextKey(stripLeadingNpcTitlePrefix(p.trim())))
+      .filter((p) => p.length >= 2);
+    uniqueByNorm.set(mNorm, {
+      display: mapped,
+      norm: mNorm,
+      coreNorm: mCoreNorm,
+      coreTokens: mCoreNorm.split(' ').filter(Boolean),
+      slashParts,
+      rank: rankRosterCandidateName(mapped),
+    });
+  }
+
+  const ranked = Array.from(uniqueByNorm.values()).sort((a, b) =>
+    compareRosterRankDesc(a.rank, b.rank),
+  );
+  if (!ranked.length) return '';
+
+  // 1) Exact stripped-base match (e.g., "Đô Đốc Zephyr" <-> "Zephyr", "Thuyền trưởng Kuro" <-> "Kuro")
+  for (const cand of ranked) {
+    if (cand.norm === selfNorm) continue;
+    if (
+      cand.coreNorm === selfCoreNorm ||
+      cand.slashParts.includes(selfCoreNorm)
+    ) {
+      if (compareRosterRankDesc(cand.rank, selfRank) < 0) {
+        return cand.display;
+      }
+    }
+  }
+
+  // 2) Prefix or Suffix token match against fuller multi-word roster NPCs
+  // e.g. "Nữ Hoàng Hải Tặc Boa" (core: ["boa"]) -> "Boa Hancock" (["boa", "hancock"])
+  //      "Công chúa Vivi" (core: ["vivi"]) -> "Nefertari Vivi" (["nefertari", "vivi"])
+  //      "Vua Arthur" (core: ["arthur"]) -> "Arthur Pendragon" (["arthur", "pendragon"])
+  const canMatchSubTokens =
+    selfCoreTokens.length >= 2 ||
+    (selfCoreTokens.length === 1 && selfCoreTokens[0].length >= 3);
+  if (canMatchSubTokens) {
+    const matchedTargets = new Map<string, RankedRosterEntry>();
+    for (const cand of ranked) {
+      if (cand.norm === selfNorm) continue;
+      if (cand.coreTokens.length <= selfCoreTokens.length) continue;
+      const isPrefix = selfCoreTokens.every((t, idx) => cand.coreTokens[idx] === t);
+      const offset = cand.coreTokens.length - selfCoreTokens.length;
+      const isSuffix = selfCoreTokens.every(
+        (t, idx) => cand.coreTokens[offset + idx] === t,
+      );
+      if (!isPrefix && !isSuffix) continue;
+      // Group matches by their coreNorm so titled duplicates of the same person count as 1 target
+      const prevTarget = matchedTargets.get(cand.coreNorm);
+      if (!prevTarget || compareRosterRankDesc(cand.rank, prevTarget.rank) < 0) {
+        matchedTargets.set(cand.coreNorm, cand);
+      }
+    }
+    if (matchedTargets.size === 1) {
+      const only = Array.from(matchedTargets.values())[0];
+      if (selfHasTitle || compareRosterRankDesc(only.rank, selfRank) < 0 || only.coreTokens.length > selfCoreTokens.length) {
+        return only.display;
+      }
+    }
+  }
+
+  return '';
+}
+
+export function canonicalizeNpcDossierName(
+  rawName: string,
+  extraRosterNames: string[] = [],
+): string {
+  const clean = trimClean(
+    String(rawName || '')
+      .replace(/^[-•*]\s*/, '')
+      .replace(/\([^)]*\)/g, '')
+      .replace(/[*_`]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim(),
+    64,
+  );
+  if (!clean) return '';
+
+  const fullNorm = normalizeMemoryTextKey(clean);
+  if (CANONICAL_NPC_ALIAS_MAP[fullNorm]) {
+    return CANONICAL_NPC_ALIAS_MAP[fullNorm];
+  }
+
+  let stepStr = clean;
+  for (let i = 0; i < 3; i += 1) {
+    const nextStep = stepStr.replace(BROKEN_TITLE_PREFIX_STRIP_RE, '').trim();
+    if (!nextStep || nextStep === stepStr) break;
+    stepStr = nextStep;
+    const stepNorm = normalizeMemoryTextKey(stepStr);
+    if (stepNorm && CANONICAL_NPC_ALIAS_MAP[stepNorm]) {
+      return CANONICAL_NPC_ALIAS_MAP[stepNorm];
+    }
+  }
+  const stripped = stepStr;
+
+  if (extraRosterNames.length > 0) {
+    const rosterMatch = resolveNameAgainstRoster(clean, extraRosterNames);
+    if (rosterMatch) return rosterMatch;
+  }
+
+  const withoutBrokenPrefix = /^đốc\s+/iu.test(clean) && stripped ? stripped : clean;
+  return withoutBrokenPrefix;
+}
+
+function buildTrustedShortNameKeySet(
+  trustedShortNames?: Iterable<string> | null,
+): Set<string> {
+  const out = new Set<string>();
+  if (!trustedShortNames) return out;
+  for (const raw of trustedShortNames) {
+    const clean = trimClean(String(raw || ''), 64);
+    if (!clean) continue;
+    const norm = normalizeMemoryTextKey(clean);
+    if (norm && !norm.includes(' ') && clean.length >= 2 && clean.length < 4) {
+      out.add(norm);
+    }
+  }
+  return out;
+}
+
+export function isValidNpcDossierName(
+  name: string,
+  options?: {
+    trustedShortNames?: Iterable<string> | null;
+  },
+): boolean {
+  const clean = trimClean(String(name || ''), 64);
+  if (clean.length < 2) return false;
+  if (/['’"“”`:;!?[\]{}<>=+*#\\]/.test(clean)) return false;
+  const norm = normalizeMemoryTextKey(clean);
+  if (!norm || norm.length < 2) return false;
+  if (PURE_NPC_TITLE_ONLY_RE.test(clean)) return false;
+  const compactAscii = norm.replace(/\s+/g, '');
+  if (
+    NPC_DOSSIER_SCHEMA_KEY_STOPWORDS.has(norm) ||
+    NPC_DOSSIER_SCHEMA_KEY_STOPWORDS.has(compactAscii)
+  ) {
+    return false;
+  }
+  if (VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(norm)) return false;
+  if (GENERIC_NON_NPC_KEYS.has(norm)) return false;
+  const trustedShortKeys = buildTrustedShortNameKeySet(options?.trustedShortNames);
+  const tokens = norm.split(' ').filter(Boolean);
+  if (tokens.length > 5) return false;
+
+  // Strict rule: 1-word names shorter than 4 characters (e.g., "Doc") are ONLY allowed if explicitly listed in MVU / Lorebook
+  if (tokens.length === 1 && clean.length < 4) {
+    if (!/\p{Lu}/u.test(clean)) return false;
+    if (
+      NON_NPC_SINGLE_WORDS.has(tokens[0]) ||
+      COMMON_CAPITALIZED_STARTERS.has(tokens[0]) ||
+      STOP_WORDS.has(tokens[0])
+    ) {
+      return false;
+    }
+    if (!trustedShortKeys.has(norm)) return false;
+    return true;
+  }
+
+  if (NON_NPC_DOMAIN_AND_GARBAGE_EXACT.has(norm)) return false;
+  const isCanonicalTarget = CANONICAL_ALIAS_TARGET_KEYS.has(norm);
+  if (!isCanonicalTarget) {
+    if (NON_NPC_GROUP_OR_PLACE_RE.test(clean)) return false;
+    if (NON_NPC_DOMAIN_AND_GARBAGE_RE.test(clean)) return false;
+    // If name carries a leading title (e.g. "Đô Đốc Doc"), its core name must also be valid
+    const strippedCore = stripLeadingNpcTitlePrefix(clean);
+    if (
+      strippedCore &&
+      normalizeMemoryTextKey(strippedCore) !== norm &&
+      !isValidNpcDossierName(strippedCore, options)
+    ) {
+      return false;
+    }
+  }
+  // Reject repeated syllable Devil Fruit patterns (e.g. "Tori Tori", "Gomu Gomu")
+  if (tokens.length === 2 && tokens[0] === tokens[1]) return false;
+  // Reject all-lowercase single ASCII/key-like tokens (e.g. "name", "location", "status")
+  if (tokens.length === 1 && !/\p{Lu}/u.test(clean)) return false;
+  if (
+    tokens.length === 1 &&
+    (NON_NPC_SINGLE_WORDS.has(tokens[0]) ||
+      COMMON_CAPITALIZED_STARTERS.has(tokens[0]) ||
+      STOP_WORDS.has(tokens[0]) ||
+      BLOCKED_GARBAGE_KEYWORDS.has(tokens[0]))
+  ) {
+    return false;
+  }
+  if (
+    tokens.length >= 2 &&
+    !isCanonicalTarget &&
+    tokens.every(
+      (t) =>
+        NON_NPC_SINGLE_WORDS.has(t) ||
+        COMMON_CAPITALIZED_STARTERS.has(t) ||
+        STOP_WORDS.has(t) ||
+        VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(t) ||
+        NON_NPC_DOMAIN_AND_GARBAGE_EXACT.has(t),
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function validateAndCanonicalizeNpcDossierName(
+  rawName: string,
+  options?: {
+    mcName?: string;
+    mvuState?: unknown;
+    extraAliases?: string[];
+    rosterNames?: string[];
+    trustedShortNames?: Iterable<string> | null;
+  },
+): string {
+  const rawStr = String(rawName || '').trim();
+  if (!rawStr) return '';
+  const mcKeys = buildMcExclusionKeySet(options);
+  const mcCoreTokens = buildMcCoreTokenSet(options);
+  if (isMcNameOrVariant(rawStr, mcKeys, mcCoreTokens)) return '';
+  const canonical = canonicalizeNpcDossierName(rawStr, options?.rosterNames || []);
+  if (!canonical) return '';
+  if (isMcNameOrVariant(canonical, mcKeys, mcCoreTokens)) return '';
+  if (!isValidNpcDossierName(canonical, { trustedShortNames: options?.trustedShortNames })) {
+    return '';
+  }
+  return canonical;
+}
+
+// ============================================================================
+// PARAGRAPH-LOCAL GEOGRAPHICAL LOCATION EXTRACTOR (NEVER USES MC TITLES)
+// ============================================================================
+
+const KNOWN_GEOGRAPHICAL_PLACES: Array<{ re: RegExp; label: string }> = [
+  { re: /(?:^|[^\p{L}\p{N}])(?:đảo\s*người\s*cá)(?=$|[^\p{L}\p{N}])/iu, label: 'Đảo Người Cá' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:cung\s*điện\s*ryugu|long\s*cung\s*thành|long\s*cung|ryugu)(?=$|[^\p{L}\p{N}])/iu, label: 'Cung điện Ryugu' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:amazon\s*lily|đảo\s*nữ\s*nhi|vương\s*quốc\s*kuja)(?=$|[^\p{L}\p{N}])/iu, label: 'Amazon Lily' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:quần\s*đảo\s*sabaody|sabaody)(?=$|[^\p{L}\p{N}])/iu, label: 'Quần đảo Sabaody' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:impel\s*down|đại\s*ngục\s*impel\s*down)(?=$|[^\p{L}\p{N}])/iu, label: 'Impel Down' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:marineford|tổng\s*bộ\s*hải\s*quân)(?=$|[^\p{L}\p{N}])/iu, label: 'Marineford' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:enies\s*lobby)(?=$|[^\p{L}\p{N}])/iu, label: 'Enies Lobby' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:water\s*7)(?=$|[^\p{L}\p{N}])/iu, label: 'Water 7' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:wano\s*quốc|đất\s*nước\s*wano)(?=$|[^\p{L}\p{N}])/iu, label: 'Wano Quốc' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:dressrosa)(?=$|[^\p{L}\p{N}])/iu, label: 'Dressrosa' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:alabasta)(?=$|[^\p{L}\p{N}])/iu, label: 'Alabasta' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:skypiea|đảo\s*trên\s*trời)(?=$|[^\p{L}\p{N}])/iu, label: 'Skypiea' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:punk\s*hazard)(?=$|[^\p{L}\p{N}])/iu, label: 'Punk Hazard' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:đảo\s*bánh|whole\s*cake(?:\s*island)?)(?=$|[^\p{L}\p{N}])/iu, label: 'Whole Cake Island' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:elbaf)(?=$|[^\p{L}\p{N}])/iu, label: 'Elbaf' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:mariejois|mary\s*geoise|thánh\s*địa\s*mary\s*geoise)(?=$|[^\p{L}\p{N}])/iu, label: 'Thánh địa Mary Geoise' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:thousand\s*sunny)(?=$|[^\p{L}\p{N}])/iu, label: 'Tàu Thousand Sunny' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:quán\s*bar\s*(?:của\s*)?shakky)(?=$|[^\p{L}\p{N}])/iu, label: 'Quán bar của Shakky' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:tân\s*thế\s*giới)(?=$|[^\p{L}\p{N}])/iu, label: 'Tân Thế Giới' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:biển\s*đông|east\s*blue)(?=$|[^\p{L}\p{N}])/iu, label: 'Biển Đông' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:biển\s*tây|west\s*blue)(?=$|[^\p{L}\p{N}])/iu, label: 'Biển Tây' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:biển\s*nam|south\s*blue)(?=$|[^\p{L}\p{N}])/iu, label: 'Biển Nam' },
+  { re: /(?:^|[^\p{L}\p{N}])(?:biển\s*bắc|north\s*blue)(?=$|[^\p{L}\p{N}])/iu, label: 'Biển Bắc' },
+];
+
+const GENERIC_GEO_PLACE_PHRASE_RE =
+  /\b(?:tại|ở|đến|tới|trên|trong|rời|về|đặt\s*chân\s*tới|tiến\s*vào|đóng\s*quân\s*tại)\s+((?:Đảo|Quần\s*đảo|Cung\s*điện|Long\s*Cung|Vương\s*quốc|Thành\s*phố|Thành|Cảng|Bến\s*cảng|Khu\s*rừng|Rừng|Quảng\s*trường|Vùng\s*biển|Tàu|Thị\s*trấn|Làng|Học\s*viện|Pháo\s*đài|Tổng\s*bộ|Nhà\s*ngục|Tông\s*môn|Sơn\s*cốc|Phủ|Quán)\s+[\p{Lu}][\p{L}0-9' -]{1,36})/gu;
+
+export function extractGeographicalLocationFromParagraph(paragraph: string): string {
+  const clean = stripInlineMarkdownForNpcScan(String(paragraph || '')).trim();
+  if (!clean) return '';
+
+  const matchedKnown: string[] = [];
+  for (const item of KNOWN_GEOGRAPHICAL_PLACES) {
+    if (item.re.test(clean) && !matchedKnown.includes(item.label)) {
+      matchedKnown.push(item.label);
+      if (matchedKnown.length >= 2) break;
+    }
+  }
+  if (matchedKnown.length > 0) {
+    const joined = matchedKnown.join(' / ');
+    return sanitizeMemoryLocation(joined, 90);
+  }
+
+  GENERIC_GEO_PLACE_PHRASE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = GENERIC_GEO_PLACE_PHRASE_RE.exec(clean)) !== null) {
+    const candidate = String(m[1] || '')
+      .replace(/[,.;:!?—–\-].*$/, '')
+      .replace(/\s+(?:và|với|khi|nơi|cùng|để|nhưng|rồi|đang|đã|sẽ|của|cho|từ|bên|phía)\b[\s\S]*$/i, '')
+      .trim();
+    const valid = sanitizeMemoryLocation(candidate, 80);
+    if (valid) return valid;
+  }
+  return '';
+}
+
+export interface NpcDossierFilterOptions {
+  mcName?: string;
+  mvuState?: unknown;
+  extraAliases?: string[];
+  trustedShortNames?: Iterable<string> | null;
+  rosterNames?: string[];
+}
+
+function mergeTwoNpcDossierCards(
+  prev: DynamicNpcDossier,
+  incoming: DynamicNpcDossier,
+  canonicalName: string,
+): DynamicNpcDossier {
+  const key = normalizeCharacterKey(canonicalName);
+  const newer = incoming.lastSeenPage >= prev.lastSeenPage ? incoming : prev;
+  const older = newer === incoming ? prev : incoming;
+  const bestLoc =
+    sanitizeMemoryLocation(newer.location, 120) ||
+    sanitizeMemoryLocation(older.location, 120) ||
+    UNKNOWN_NPC_LOCATION_LABEL;
+  const snapMap = new Map<number, NpcDossierSnapshot>();
+  for (const s of [...(older.snapshotsByPage || []), ...(newer.snapshotsByPage || [])]) {
+    if (!s || typeof s.pageNumber !== 'number') continue;
+    const prevSnap = snapMap.get(s.pageNumber);
+    if (!prevSnap) {
+      snapMap.set(s.pageNumber, s);
+    } else {
+      snapMap.set(s.pageNumber, {
+        pageNumber: s.pageNumber,
+        latestImpression: s.latestImpression || prevSnap.latestImpression,
+        activeGoalOrSecret:
+          (s.activeGoalOrSecret || '').length >= (prevSnap.activeGoalOrSecret || '').length
+            ? s.activeGoalOrSecret
+            : prevSnap.activeGoalOrSecret,
+        ...(s.resources || prevSnap.resources
+          ? { resources: s.resources || prevSnap.resources }
+          : {}),
+        location:
+          sanitizeMemoryLocation(s.location, 120) ||
+          sanitizeMemoryLocation(prevSnap.location, 120) ||
+          UNKNOWN_NPC_LOCATION_LABEL,
+        ...(s.vrIdentityAndLocation || prevSnap.vrIdentityAndLocation
+          ? { vrIdentityAndLocation: s.vrIdentityAndLocation || prevSnap.vrIdentityAndLocation }
+          : {}),
+        ...(s.irlIdentityAndLocation || prevSnap.irlIdentityAndLocation
+          ? { irlIdentityAndLocation: s.irlIdentityAndLocation || prevSnap.irlIdentityAndLocation }
+          : {}),
+      });
+    }
+  }
+  const mergedSnapshots = Array.from(snapMap.values())
+    .sort((a, b) => a.pageNumber - b.pageNumber)
+    .slice(-MAX_NPC_SNAPSHOTS_PER_DOSSIER);
+  return {
+    ...newer,
+    id: `npcd_${key.replace(/\s+/g, '_').slice(0, 24)}`,
+    name: canonicalName,
+    location: bestLoc,
+    latestImpression: newer.latestImpression || older.latestImpression,
+    activeGoalOrSecret:
+      (newer.activeGoalOrSecret || '').length >= (older.activeGoalOrSecret || '').length
+        ? newer.activeGoalOrSecret
+        : older.activeGoalOrSecret,
+    resources: newer.resources || older.resources,
+    vrIdentityAndLocation: newer.vrIdentityAndLocation || older.vrIdentityAndLocation,
+    irlIdentityAndLocation: newer.irlIdentityAndLocation || older.irlIdentityAndLocation,
+    lastSeenPage: Math.max(prev.lastSeenPage, incoming.lastSeenPage),
+    updatedAt: Math.max(prev.updatedAt || 0, incoming.updatedAt || 0),
+    snapshotsByPage: mergedSnapshots,
+  };
+}
+
+function buildNpcDossierMcMatchers(filterOpts?: NpcDossierFilterOptions): {
+  hasMcFilter: boolean;
+  mcKeys: Set<string>;
+  mcCoreTokens: Set<string>;
+} {
+  const hasMcFilter = Boolean(
+    filterOpts &&
+      (filterOpts.mcName ||
+        filterOpts.mvuState ||
+        (Array.isArray(filterOpts.extraAliases) && filterOpts.extraAliases.length > 0)),
+  );
+  if (!hasMcFilter) {
+    return {
+      hasMcFilter: false,
+      mcKeys: new Set<string>(),
+      mcCoreTokens: new Set<string>(),
+    };
+  }
+  return {
+    hasMcFilter: true,
+    mcKeys: buildMcExclusionKeySet(filterOpts),
+    mcCoreTokens: buildMcCoreTokenSet(filterOpts),
+  };
+}
+
 export function sanitizeDynamicNpcDossier(
   raw: Partial<DynamicNpcDossier> | null | undefined,
+  filterOpts?: NpcDossierFilterOptions,
 ): DynamicNpcDossier | null {
   if (!raw || typeof raw !== 'object') return null;
-  const name = trimClean(String(raw.name || ''), 64);
-  if (!name || name.length < 2) return null;
-  const latestImpression = trimClean(String(raw.latestImpression || ''), 220);
-  const activeGoalOrSecret = trimClean(String(raw.activeGoalOrSecret || ''), 220);
-  const resources = trimClean(String(raw.resources || ''), 220);
-  const location = sanitizeMemoryLocation(raw.location, 220);
+  const rawName = trimClean(String(raw.name || ''), 64);
+  if (!rawName) return null;
+  const { hasMcFilter, mcKeys, mcCoreTokens } = buildNpcDossierMcMatchers(filterOpts);
+  if (hasMcFilter && isMcNameOrVariant(rawName, mcKeys, mcCoreTokens)) return null;
+  const name = canonicalizeNpcDossierName(rawName, filterOpts?.rosterNames || []);
+  if (!name) return null;
+  if (hasMcFilter && isMcNameOrVariant(name, mcKeys, mcCoreTokens)) return null;
+  if (!isValidNpcDossierName(name, { trustedShortNames: filterOpts?.trustedShortNames })) {
+    return null;
+  }
+  const latestImpression = trimClean(
+    cleanJournalSummaryArtifactText(String(raw.latestImpression || '')),
+    300,
+  );
+  const activeGoalOrSecret = trimClean(
+    cleanJournalSummaryArtifactText(String(raw.activeGoalOrSecret || '')),
+    480,
+  );
+  const resources = trimClean(
+    cleanJournalSummaryArtifactText(String(raw.resources || '')),
+    260,
+  );
+  const validLocation = sanitizeMemoryLocation(raw.location, 120);
+  const location = validLocation || UNKNOWN_NPC_LOCATION_LABEL;
   const vrIdentityAndLocation = trimClean(
-    String(raw.vrIdentityAndLocation || ''),
-    240,
+    cleanJournalSummaryArtifactText(String(raw.vrIdentityAndLocation || '')),
+    260,
   );
   const irlIdentityAndLocation = trimClean(
-    String(raw.irlIdentityAndLocation || ''),
-    240,
+    cleanJournalSummaryArtifactText(String(raw.irlIdentityAndLocation || '')),
+    260,
   );
   if (
     !latestImpression &&
     !activeGoalOrSecret &&
     !resources &&
-    !location &&
+    !validLocation &&
     !vrIdentityAndLocation &&
     !irlIdentityAndLocation
   ) {
@@ -5671,16 +7135,31 @@ export function sanitizeDynamicNpcDossier(
         ? Math.max(1, Math.floor(snap.pageNumber))
         : 0;
     if (!p) continue;
-    const snapResources = trimClean(String(snap.resources || ''), 220);
-    const snapLocation = sanitizeMemoryLocation(snap.location, 220);
-    const snapVr = trimClean(String(snap.vrIdentityAndLocation || ''), 240);
-    const snapIrl = trimClean(String(snap.irlIdentityAndLocation || ''), 240);
+    const snapResources = trimClean(
+      cleanJournalSummaryArtifactText(String(snap.resources || '')),
+      260,
+    );
+    const snapValidLoc = sanitizeMemoryLocation(snap.location, 120);
+    const snapVr = trimClean(
+      cleanJournalSummaryArtifactText(String(snap.vrIdentityAndLocation || '')),
+      260,
+    );
+    const snapIrl = trimClean(
+      cleanJournalSummaryArtifactText(String(snap.irlIdentityAndLocation || '')),
+      260,
+    );
     snapMap.set(p, {
       pageNumber: p,
-      latestImpression: trimClean(String(snap.latestImpression || ''), 220),
-      activeGoalOrSecret: trimClean(String(snap.activeGoalOrSecret || ''), 220),
+      latestImpression: trimClean(
+        cleanJournalSummaryArtifactText(String(snap.latestImpression || '')),
+        300,
+      ),
+      activeGoalOrSecret: trimClean(
+        cleanJournalSummaryArtifactText(String(snap.activeGoalOrSecret || '')),
+        480,
+      ),
       ...(snapResources ? { resources: snapResources } : {}),
-      ...(snapLocation ? { location: snapLocation } : {}),
+      location: snapValidLoc || UNKNOWN_NPC_LOCATION_LABEL,
       ...(snapVr ? { vrIdentityAndLocation: snapVr } : {}),
       ...(snapIrl ? { irlIdentityAndLocation: snapIrl } : {}),
     });
@@ -5691,7 +7170,7 @@ export function sanitizeDynamicNpcDossier(
       latestImpression,
       activeGoalOrSecret,
       ...(resources ? { resources } : {}),
-      ...(location ? { location } : {}),
+      location,
       ...(vrIdentityAndLocation ? { vrIdentityAndLocation } : {}),
       ...(irlIdentityAndLocation ? { irlIdentityAndLocation } : {}),
     });
@@ -5701,14 +7180,12 @@ export function sanitizeDynamicNpcDossier(
     .slice(-MAX_NPC_SNAPSHOTS_PER_DOSSIER);
 
   return {
-    id:
-      String(raw.id || '').trim() ||
-      `npcd_${normalizeCharacterKey(name).replace(/\s+/g, '_').slice(0, 24)}`,
+    id: `npcd_${normalizeCharacterKey(name).replace(/\s+/g, '_').slice(0, 24)}`,
     name,
     latestImpression,
     activeGoalOrSecret,
     ...(resources ? { resources } : {}),
-    ...(location ? { location } : {}),
+    location,
     ...(vrIdentityAndLocation ? { vrIdentityAndLocation } : {}),
     ...(irlIdentityAndLocation ? { irlIdentityAndLocation } : {}),
     lastSeenPage,
@@ -5719,17 +7196,56 @@ export function sanitizeDynamicNpcDossier(
 
 export function sanitizeDynamicNpcDossierList(
   raw: unknown,
+  filterOpts?: NpcDossierFilterOptions,
 ): DynamicNpcDossier[] {
   if (!Array.isArray(raw)) return [];
-  const byKey = new Map<string, DynamicNpcDossier>();
+  const { hasMcFilter, mcKeys, mcCoreTokens } = buildNpcDossierMcMatchers(filterOpts);
+  const rawCandidateNames = Array.from(
+    new Set([
+      ...(filterOpts?.rosterNames || []),
+      ...raw
+        .map((item) => trimClean(String((item as Partial<DynamicNpcDossier>)?.name || ''), 64))
+        .filter((n) => n && !(hasMcFilter && isMcNameOrVariant(n, mcKeys, mcCoreTokens))),
+    ]),
+  );
+  const pass1Opts: NpcDossierFilterOptions = {
+    ...(filterOpts || {}),
+    rosterNames: rawCandidateNames,
+  };
+  const prelim: DynamicNpcDossier[] = [];
   for (const item of raw) {
-    const clean = sanitizeDynamicNpcDossier(item as Partial<DynamicNpcDossier>);
-    if (!clean) continue;
-    const key = normalizeCharacterKey(clean.name);
+    const clean = sanitizeDynamicNpcDossier(
+      item as Partial<DynamicNpcDossier>,
+      pass1Opts,
+    );
+    if (clean) prelim.push(clean);
+  }
+  const allRosterNames = Array.from(
+    new Set([...rawCandidateNames, ...prelim.map((d) => d.name)]),
+  );
+  const byKey = new Map<string, DynamicNpcDossier>();
+  for (const item of prelim) {
+    const resolvedName = canonicalizeNpcDossierName(item.name, allRosterNames);
+    if (hasMcFilter && isMcNameOrVariant(resolvedName, mcKeys, mcCoreTokens)) continue;
+    if (
+      !isValidNpcDossierName(resolvedName, {
+        trustedShortNames: filterOpts?.trustedShortNames,
+      })
+    ) {
+      continue;
+    }
+    const key = normalizeCharacterKey(resolvedName);
     if (!key) continue;
+    const normalizedItem: DynamicNpcDossier = {
+      ...item,
+      id: `npcd_${key.replace(/\s+/g, '_').slice(0, 24)}`,
+      name: resolvedName,
+    };
     const prev = byKey.get(key);
-    if (!prev || clean.lastSeenPage >= prev.lastSeenPage) {
-      byKey.set(key, clean);
+    if (!prev) {
+      byKey.set(key, normalizedItem);
+    } else {
+      byKey.set(key, mergeTwoNpcDossierCards(prev, normalizedItem, resolvedName));
     }
   }
   return Array.from(byKey.values())
@@ -5749,40 +7265,101 @@ export function mergeUpdatedNpcDossiers(
     irlIdentityAndLocation?: string;
   }>,
   pageNumber: number,
+  filterOpts?: NpcDossierFilterOptions,
 ): DynamicNpcDossier[] {
   const safePage = Math.max(1, Math.floor(pageNumber || 1));
+  const { hasMcFilter, mcKeys, mcCoreTokens } = buildNpcDossierMcMatchers(filterOpts);
+  const rawCombinedRoster = Array.from(
+    new Set([
+      ...(filterOpts?.rosterNames || []),
+      ...(existing || [])
+        .map((d) => String(d?.name || '').trim())
+        .filter((n) => n && !(hasMcFilter && isMcNameOrVariant(n, mcKeys, mcCoreTokens))),
+      ...(updates || [])
+        .map((u) => String(u?.name || '').trim())
+        .filter((n) => n && !(hasMcFilter && isMcNameOrVariant(n, mcKeys, mcCoreTokens))),
+    ]),
+  );
+  const sanitizedExisting = sanitizeDynamicNpcDossierList(existing || [], {
+    ...(filterOpts || {}),
+    rosterNames: rawCombinedRoster,
+  });
+  const rosterNames = Array.from(
+    new Set([
+      ...rawCombinedRoster,
+      ...sanitizedExisting.map((d) => d.name),
+      ...(updates || [])
+        .map((u) => String(u?.name || '').trim())
+        .filter((n) => n && !(hasMcFilter && isMcNameOrVariant(n, mcKeys, mcCoreTokens)))
+        .map((n) => canonicalizeNpcDossierName(n, rawCombinedRoster))
+        .filter(Boolean),
+    ]),
+  );
   const byKey = new Map<string, DynamicNpcDossier>();
-  for (const item of sanitizeDynamicNpcDossierList(existing || [])) {
-    byKey.set(normalizeCharacterKey(item.name), item);
+  for (const item of sanitizedExisting) {
+    const canonName = canonicalizeNpcDossierName(item.name, rosterNames);
+    if (hasMcFilter && isMcNameOrVariant(canonName, mcKeys, mcCoreTokens)) continue;
+    if (
+      !isValidNpcDossierName(canonName, {
+        trustedShortNames: filterOpts?.trustedShortNames,
+      })
+    ) {
+      continue;
+    }
+    const key = normalizeCharacterKey(canonName);
+    if (!key) continue;
+    const normalizedItem: DynamicNpcDossier = {
+      ...item,
+      id: `npcd_${key.replace(/\s+/g, '_').slice(0, 24)}`,
+      name: canonName,
+    };
+    const prev = byKey.get(key);
+    byKey.set(
+      key,
+      prev ? mergeTwoNpcDossierCards(prev, normalizedItem, canonName) : normalizedItem,
+    );
   }
   const nowTs = Date.now();
   for (const upd of updates || []) {
-    const cleanName = trimClean(String(upd?.name || ''), 64);
-    if (!cleanName || cleanName.length < 2) continue;
+    const rawUpdName = String(upd?.name || '').trim();
+    if (!rawUpdName) continue;
+    if (hasMcFilter && isMcNameOrVariant(rawUpdName, mcKeys, mcCoreTokens)) continue;
+    const cleanName = canonicalizeNpcDossierName(rawUpdName, rosterNames);
+    if (hasMcFilter && isMcNameOrVariant(cleanName, mcKeys, mcCoreTokens)) continue;
+    if (
+      !isValidNpcDossierName(cleanName, {
+        trustedShortNames: filterOpts?.trustedShortNames,
+      })
+    ) {
+      continue;
+    }
     const key = normalizeCharacterKey(cleanName);
     if (!key) continue;
     const prev = byKey.get(key);
     const nextImp =
-      trimClean(String(upd.latestImpression || ''), 220) ||
+      trimClean(cleanJournalSummaryArtifactText(String(upd.latestImpression || '')), 300) ||
       prev?.latestImpression ||
       '';
     const nextGoal =
-      trimClean(String(upd.activeGoalOrSecret || ''), 220) ||
+      trimClean(cleanJournalSummaryArtifactText(String(upd.activeGoalOrSecret || '')), 480) ||
       prev?.activeGoalOrSecret ||
       '';
     const nextResources =
-      trimClean(String(upd.resources || ''), 220) ||
+      trimClean(cleanJournalSummaryArtifactText(String(upd.resources || '')), 260) ||
       prev?.resources ||
       '';
     const nextLocation =
-      sanitizeMemoryLocation(upd.location, 220) ||
-      sanitizeMemoryLocation(prev?.location, 220) ||
-      '';
+      sanitizeMemoryLocation(upd.location, 120) ||
+      sanitizeMemoryLocation(prev?.location, 120) ||
+      UNKNOWN_NPC_LOCATION_LABEL;
     const nextVr =
-      trimClean(String(upd.vrIdentityAndLocation || ''), 240) ||
+      trimClean(cleanJournalSummaryArtifactText(String(upd.vrIdentityAndLocation || '')), 260) ||
       prev?.vrIdentityAndLocation ||
       '';
-    const rawIrlCand = trimClean(String(upd.irlIdentityAndLocation || ''), 240);
+    const rawIrlCand = trimClean(
+      cleanJournalSummaryArtifactText(String(upd.irlIdentityAndLocation || '')),
+      260,
+    );
     const isUnknownIrlPlaceholder =
       !rawIrlCand ||
       /^(?:chưa\s*(?:rõ|biết|tiết\s*lộ|hé\s*lộ)|không\s*(?:rõ|biết)|ẩn\s*danh|unknown|none|n\/a|-|—)/i.test(
@@ -5796,7 +7373,7 @@ export function mergeUpdatedNpcDossiers(
       !nextImp &&
       !nextGoal &&
       !nextResources &&
-      !nextLocation &&
+      nextLocation === UNKNOWN_NPC_LOCATION_LABEL &&
       !nextVr &&
       !nextIrl
     ) {
@@ -5812,7 +7389,7 @@ export function mergeUpdatedNpcDossiers(
               latestImpression: prev.latestImpression,
               activeGoalOrSecret: prev.activeGoalOrSecret,
               ...(prev.resources ? { resources: prev.resources } : {}),
-              ...(prev.location ? { location: prev.location } : {}),
+              location: sanitizeMemoryLocation(prev.location, 120) || UNKNOWN_NPC_LOCATION_LABEL,
               ...(prev.vrIdentityAndLocation
                 ? { vrIdentityAndLocation: prev.vrIdentityAndLocation }
                 : {}),
@@ -5828,19 +7405,19 @@ export function mergeUpdatedNpcDossiers(
       latestImpression: nextImp,
       activeGoalOrSecret: nextGoal,
       ...(nextResources ? { resources: nextResources } : {}),
-      ...(nextLocation ? { location: nextLocation } : {}),
+      location: nextLocation,
       ...(nextVr ? { vrIdentityAndLocation: nextVr } : {}),
       ...(nextIrl ? { irlIdentityAndLocation: nextIrl } : {}),
     });
     filteredSnaps.sort((a, b) => a.pageNumber - b.pageNumber);
 
     byKey.set(key, {
-      id: prev?.id || `npcd_${key.replace(/\s+/g, '_').slice(0, 24)}`,
-      name: prev?.name || cleanName,
+      id: `npcd_${key.replace(/\s+/g, '_').slice(0, 24)}`,
+      name: cleanName,
       latestImpression: nextImp,
       activeGoalOrSecret: nextGoal,
       ...(nextResources ? { resources: nextResources } : {}),
-      ...(nextLocation ? { location: nextLocation } : {}),
+      location: nextLocation,
       ...(nextVr ? { vrIdentityAndLocation: nextVr } : {}),
       ...(nextIrl ? { irlIdentityAndLocation: nextIrl } : {}),
       lastSeenPage: Math.max(prev?.lastSeenPage || 1, safePage),
@@ -5850,6 +7427,763 @@ export function mergeUpdatedNpcDossiers(
   }
   return Array.from(byKey.values())
     .sort((a, b) => b.lastSeenPage - a.lastSeenPage || (b.updatedAt || 0) - (a.updatedAt || 0))
+    .slice(0, MAX_DYNAMIC_NPC_DOSSIERS);
+}
+
+interface MvuNpcRichHint {
+  name: string;
+  roleOrRelation?: string;
+  status?: string;
+  location?: string;
+  affection?: string;
+}
+
+function extractNpcRichMetadataFromMvuState(
+  mvuState: unknown,
+): Map<string, MvuNpcRichHint> {
+  const out = new Map<string, MvuNpcRichHint>();
+  if (!mvuState || typeof mvuState !== 'object') return out;
+
+  const register = (hint: MvuNpcRichHint) => {
+    const cleanName = trimClean(hint.name, 64);
+    if (!isValidNpcDossierName(cleanName, { trustedShortNames: [cleanName] })) return;
+    const key = normalizeCharacterKey(cleanName);
+    if (!key) return;
+    const prev = out.get(key);
+    out.set(key, {
+      name: prev?.name || cleanName,
+      roleOrRelation: hint.roleOrRelation || prev?.roleOrRelation,
+      status: hint.status || prev?.status,
+      location: hint.location || prev?.location,
+      affection: hint.affection || prev?.affection,
+    });
+  };
+
+  const inspectObjectEntry = (fallbackName: string, obj: Record<string, unknown>) => {
+    const explicitName = obj.name ?? obj.ten ?? obj.characterName ?? obj.npcName;
+    const name = isCleanNameString(explicitName)
+      ? String(explicitName).trim()
+      : fallbackName;
+    if (!isCleanNameString(name)) return;
+    const roleVal =
+      obj.role ?? obj.vaiTro ?? obj.relation ?? obj.relationship ?? obj.quanHe ?? obj.title ?? obj.chucDanh ?? obj.faction;
+    const statusVal =
+      obj.status ?? obj.trangThai ?? obj.mood ?? obj.note ?? obj.notes ?? obj.summary ?? obj.state;
+    const locVal = obj.location ?? obj.viTri ?? obj.diaDiem ?? obj.currentLocation;
+    const affVal = obj.affection ?? obj.haoCam ?? obj.bond ?? obj.loyalty ?? obj.trust ?? obj.level;
+    register({
+      name,
+      roleOrRelation: typeof roleVal === 'string' ? trimClean(roleVal, 80) : undefined,
+      status: typeof statusVal === 'string' ? trimClean(statusVal, 120) : undefined,
+      location: typeof locVal === 'string' ? sanitizeMemoryLocation(locVal, 90) : undefined,
+      affection:
+        typeof affVal === 'number' || typeof affVal === 'string'
+          ? trimClean(String(affVal), 40)
+          : undefined,
+    });
+  };
+
+  const root = mvuState as Record<string, unknown>;
+  const containers: Array<Record<string, unknown>> = [root];
+  for (const val of Object.values(root)) {
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      containers.push(val as Record<string, unknown>);
+    }
+  }
+  const npcFieldRe =
+    /^(?:companions?|party|crew|crewmembers?|dongdoi|npcs|npclist|relationships?|quanhe|affection|haocam|harem|allies|friends|characters|team|guildmembers?|bonds?|social|contacts?|members?|nakama|thuyenvien|bandonghanh|danhsachnpc|nhanvatphu|cacnhanvat)$/i;
+
+  for (const box of containers) {
+    for (const [key, val] of Object.entries(box)) {
+      const compact = key.replace(/[^a-zA-Z0-9]/g, '');
+      if (!npcFieldRe.test(compact) || !val) continue;
+      if (Array.isArray(val)) {
+        for (const item of val) {
+          if (typeof item === 'string') {
+            const clean = item.replace(/\([^)]*\)/g, '').trim();
+            if (isCleanNameString(clean)) register({ name: clean });
+          } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+            inspectObjectEntry('', item as Record<string, unknown>);
+          }
+        }
+      } else if (typeof val === 'object') {
+        const objVal = val as Record<string, unknown>;
+        if (
+          typeof objVal.name === 'string' &&
+          ('location' in objVal ||
+            'status' in objVal ||
+            'hp' in objVal ||
+            'level' in objVal ||
+            'role' in objVal ||
+            'relation' in objVal)
+        ) {
+          inspectObjectEntry('', objVal);
+          continue;
+        }
+        for (const [k, v] of Object.entries(objVal)) {
+          const compactSub = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (
+            MVU_META_MAP_KEYS.has(compactSub) ||
+            NPC_DOSSIER_SCHEMA_KEY_STOPWORDS.has(compactSub)
+          ) {
+            continue;
+          }
+          const cleanKey = k.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+          if (v && typeof v === 'object' && !Array.isArray(v)) {
+            inspectObjectEntry(cleanKey, v as Record<string, unknown>);
+          } else if (isCleanNameString(cleanKey) && isValidNpcDossierName(cleanKey)) {
+            const valStr =
+              typeof v === 'string' || typeof v === 'number'
+                ? trimClean(String(v), 80)
+                : undefined;
+            register({
+              name: cleanKey,
+              status: valStr,
+            });
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+const NPC_ROLE_CUE_PATTERNS: Array<{ re: RegExp; label: string }> = [
+  { re: /\b(?:nữ\s*hoàng\s*hải\s*tặc|xà\s*cơ|nữ\s*đế|hoàng\s*hậu|nữ\s*hoàng)\b/iu, label: 'Nữ hoàng / Vương tộc' },
+  { re: /\b(?:quốc\s*vương|đức\s*vua|nhà\s*vua|vua\s*hải\s*tặc|hoàng\s*đế)\b/iu, label: 'Quốc vương / Lãnh tụ' },
+  { re: /\b(?:thủy\s*sư\s*đô\s*đốc|đô\s*đốc|phó\s*đô\s*đốc|hải\s*quân)\b/iu, label: 'Sĩ quan Hải quân' },
+  { re: /\b(?:tứ\s*hoàng|thất\s*vũ\s*hải)\b/iu, label: 'Cường giả Đại Hải Trình' },
+  { re: /\b(?:thuyền\s*trưởng|đội\s*trưởng|tông\s*chủ|bang\s*chủ)\b/iu, label: 'Thuyền trưởng / Thủ lĩnh' },
+  { re: /\b(?:phó\s*thuyền\s*trưởng|vua\s*bóng\s*tối|kiếm\s*sĩ)\b/iu, label: 'Kiếm sĩ / Phó thuyền trưởng' },
+  { re: /\b(?:hoa\s*tiêu|hàng\s*hải)\b/iu, label: 'Hoa tiêu' },
+  { re: /\b(?:bác\s*sĩ|thầy\s*thuốc|y\s*sư)\b/iu, label: 'Bác sĩ' },
+  { re: /\b(?:đầu\s*bếp)\b/iu, label: 'Đầu bếp' },
+  { re: /\b(?:xạ\s*thủ)\b/iu, label: 'Xạ thủ' },
+  { re: /\b(?:khảo\s*cổ|nhà\s*khảo\s*cổ)\b/iu, label: 'Nhà khảo cổ' },
+  { re: /\b(?:thợ\s*đóng\s*tàu)\b/iu, label: 'Thợ đóng tàu' },
+  { re: /\b(?:nhạc\s*công)\b/iu, label: 'Nhạc công' },
+  { re: /\b(?:lái\s*tàu|người\s*cá)\b/iu, label: 'Người lái tàu / Chiến binh' },
+  { re: /\b(?:vợ|phu\s*nhân|người\s*yêu|bà\s*xã|ái\s*thê|đạo\s*lữ)\b/iu, label: 'Người thương / Bạn đời' },
+  { re: /\b(?:đồng\s*đội|đồng\s*hành|thuyền\s*viên|nakama|bạn\s*đồng\s*hành)\b/iu, label: 'Đồng đội / Bạn đồng hành' },
+  { re: /\b(?:sư\s*phụ|tiền\s*bối|trưởng\s*lão)\b/iu, label: 'Sư phụ / Tiền bối' },
+  { re: /\b(?:đối\s*thủ|kẻ\s*thù|kẻ\s*địch|phản\s*diện)\b/iu, label: 'Đối thủ / Thế lực đối địch' },
+];
+
+export interface LocalNpcDossierExtractedUpdate {
+  name: string;
+  lastSeenPage: number;
+  latestImpression: string;
+  activeGoalOrSecret: string;
+  location?: string;
+  resources?: string;
+}
+
+// Strict dialogue-attribution & titled-name patterns ONLY (NO blind capitalized scraping)
+const STRICT_DIALOGUE_SPEAKER_VERB_PATTERN =
+  '(?:nói|đáp|trả\\s*lời|hỏi|cười|mỉm\\s*cười|bật\\s*cười|khẽ\\s*cười|cười\\s*(?:nhạt|lớn|lạnh|tươi|khẽ|vang|ha\\s*hả|khà\\s*khà|khúc\\s*khích)|lên\\s*tiếng|cất\\s*tiếng|thì\\s*thầm|quát|gầm|hét(?:\\s*lên)?|gào\\s*lên|kêu\\s*lên|thốt\\s*(?:lên|ra)|buột\\s*miệng|tiếp\\s*lời|cắt\\s*ngang|trầm\\s*giọng|lạnh\\s*giọng|gằn\\s*giọng|lẩm\\s*bẩm|thở\\s*dài|nhíu\\s*mày|cau\\s*mày|gật\\s*đầu|lắc\\s*đầu|bảo|khẽ\\s*bảo|gọi|nhắc|cảnh\\s*báo|tuyên\\s*bố|giải\\s*thích|đề\\s*nghị|reo\\s*lên|hừ\\s*lạnh)';
+
+const STRICT_NAME_TOKEN_PATTERN = '[\\p{Lu}][\\p{L}-]{1,18}';
+const STRICT_NAME_PHRASE_PATTERN = `${STRICT_NAME_TOKEN_PATTERN}(?:\\s+(?:[A-Z]\\.|${STRICT_NAME_TOKEN_PATTERN})){0,3}`;
+const STRICT_ADVERB_BRIDGE = '(?:\\s+[\\p{Ll}-]{1,12}){0,2}';
+
+// Rule 2A-1: Closing quote "..." immediately followed by Name + speaking/reacting verb
+const STRICT_AFTER_QUOTE_SPEAKER_RE = new RegExp(
+  `["”」』»]\\s*(?:—\\s*|-\\s*)?(${STRICT_NAME_PHRASE_PATTERN})${STRICT_ADVERB_BRIDGE}\\s+${STRICT_DIALOGUE_SPEAKER_VERB_PATTERN}\\b`,
+  'gu',
+);
+
+// Rule 2A-2: Name + speaking/reacting verb immediately before opening quote "..."
+const STRICT_BEFORE_QUOTE_SPEAKER_RE = new RegExp(
+  `(?:^|[\\n.!?;…,]\\s+)(${STRICT_NAME_PHRASE_PATTERN})${STRICT_ADVERB_BRIDGE}\\s+${STRICT_DIALOGUE_SPEAKER_VERB_PATTERN}[^"“「『\\n]{0,44}[:：,]?\\s*["“「『]`,
+  'gu',
+);
+
+// Rule 2A-3: Direct Name: "..."
+const STRICT_COLON_QUOTE_SPEAKER_RE = new RegExp(
+  `(?:^|[\\n.!?;…]\\s+)(${STRICT_NAME_PHRASE_PATTERN})\\s*[:：]\\s*["“「『]`,
+  'gu',
+);
+
+// Rule 2B-1: Explicit Honorific Title + Proper Name (e.g. "Thủy Sư Đô Đốc Sakazuki", "Vua Neptune", "Đô Đốc Kizaru")
+const STRICT_TITLED_PERSON_RE = new RegExp(
+  `\\b((?:Thủy\\s+Sư\\s+Đô\\s+Đốc|Phó\\s+Đô\\s+Đốc|Đô\\s+Đốc|Vua|Quốc\\s+Vương|Nữ\\s+Hoàng|Hoàng\\s+Đế|Công\\s+Chúa|Hoàng\\s+Tử|Thuyền\\s+Trưởng|Phó\\s+Thuyền\\s+Trưởng|Tứ\\s+Hoàng|Thất\\s+Vũ\\s+Hải|Đại\\s+Tướng|Tướng\\s+Quân|Tiến\\s+Sĩ|Bác\\s+Sĩ|Sư\\s+Phụ|Trưởng\\s+Lão|Tông\\s+Chủ|Bang\\s+Chủ|Giáo\\s+Chủ|Hiệu\\s+Trưởng|Đội\\s+Trưởng)\\s+${STRICT_NAME_TOKEN_PATTERN}(?:\\s+(?:[A-Z]\\.|${STRICT_NAME_TOKEN_PATTERN})){0,2})\\b`,
+  'gu',
+);
+
+// Rule 2B-2: Full multi-part proper names with middle initial (e.g. "Monkey D. Luffy", "Portgas D. Ace", "Trafalgar D. Water Law")
+const STRICT_FULL_INITIAL_NAME_RE =
+  /\b([\p{Lu}][\p{Ll}]{1,15}\s+[A-Z]\.\s+[\p{Lu}][\p{Ll}]{1,15}(?:\s+[\p{Lu}][\p{Ll}]{1,15})?)\b/gu;
+
+function detectStrictDialogueAndTitledNpcsInText(
+  text: string,
+  mcKeys: Set<string>,
+  mcCoreTokens: Set<string>,
+  rosterNames: string[],
+  trustedShortNames?: Iterable<string> | null,
+): string[] {
+  const cleanText = stripInlineMarkdownForNpcScan(text);
+  if (!cleanText.trim()) return [];
+  const found = new Map<string, string>();
+
+  const tryRegister = (rawCand: string) => {
+    const rawTrimmed = String(rawCand || '').trim();
+    if (!rawTrimmed) return;
+    if (isMcNameOrVariant(rawTrimmed, mcKeys, mcCoreTokens)) return;
+
+    // Strip leading common sentence-start filler words (e.g., "Còn Nami" -> "Nami")
+    const words = rawTrimmed.split(/\s+/).filter(Boolean);
+    while (words.length > 1) {
+      const firstNorm = normalizeMemoryTextKey(words[0]);
+      if (
+        COMMON_CAPITALIZED_STARTERS.has(firstNorm) ||
+        STOP_WORDS.has(firstNorm) ||
+        NON_NPC_SINGLE_WORDS.has(firstNorm) ||
+        VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(firstNorm) ||
+        NON_NPC_DOMAIN_AND_GARBAGE_EXACT.has(firstNorm)
+      ) {
+        words.shift();
+      } else {
+        break;
+      }
+    }
+    if (!words.length) return;
+    const cleanedCandidate = words.join(' ');
+    const canonical = validateAndCanonicalizeNpcDossierName(cleanedCandidate, {
+      rosterNames,
+      trustedShortNames,
+    });
+    if (!canonical) return;
+    if (isMcNameOrVariant(canonical, mcKeys, mcCoreTokens)) return;
+    const key = normalizeCharacterKey(canonical);
+    if (!key) return;
+    if (!found.has(key)) found.set(key, canonical);
+  };
+
+  for (const re of [
+    STRICT_AFTER_QUOTE_SPEAKER_RE,
+    STRICT_BEFORE_QUOTE_SPEAKER_RE,
+    STRICT_COLON_QUOTE_SPEAKER_RE,
+    STRICT_TITLED_PERSON_RE,
+    STRICT_FULL_INITIAL_NAME_RE,
+  ]) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(cleanText)) !== null) {
+      if (m[1]) tryRegister(m[1]);
+    }
+  }
+
+  // Also detect exact mentions of canonical multi-word character names from CANONICAL_NPC_ALIAS_MAP (e.g. "Roronoa Zoro", "Tony Tony Chopper", "Nico Robin", "Boa Hancock")
+  const normPadded = ` ${normalizeMemoryTextKey(cleanText)} `;
+  for (const [aliasNorm, canonicalDisplay] of Object.entries(CANONICAL_NPC_ALIAS_MAP)) {
+    if (!aliasNorm.includes(' ')) continue;
+    if (normPadded.includes(` ${aliasNorm} `)) {
+      if (!isMcNameOrVariant(canonicalDisplay, mcKeys, mcCoreTokens)) {
+        const key = normalizeCharacterKey(canonicalDisplay);
+        if (key && !found.has(key)) found.set(key, canonicalDisplay);
+      }
+    }
+  }
+
+  return Array.from(found.values());
+}
+
+/**
+ * Deterministically extracts & updates clean, deduplicated NPC dossiers strictly from 2 trusted sources:
+ * 1) `mvu_state` companions/crew/relationships + active World Lorebook characters
+ * 2) Strict dialogue attribution ("..." + speaking verb) and Honorific Title + Full Proper Name
+ * Never runs blind capitalized-word scraping; strictly excludes MC & MC variants, Devil Fruits/skills/ships/places/orgs;
+ * blocks 1-word names under 4 characters unless explicitly present in MVU or active Lorebook;
+ * extracts real geographical locations from the nearest paragraph mentioning each NPC (falling back to 'Chưa rõ vị trí').
+ */
+export function extractLocalNpcDossierUpdatesFromTurns(options: {
+  turns: Turn[];
+  mcName?: string;
+  latestMvuState?: unknown;
+  mvuSnapshotsByPage?: Record<number, unknown>;
+  knownNames?: string[];
+  lorebookCharacterNames?: string[];
+  existingDossiers?: DynamicNpcDossier[];
+  defaultLocation?: string;
+  minMentionsForDiscoveredNpc?: number;
+  focusPageNumber?: number;
+}): LocalNpcDossierExtractedUpdate[] {
+  const turns = Array.isArray(options.turns) ? options.turns : [];
+  if (!turns.length) return [];
+
+  // Collect MC aliases from explicit mcName, latest MVU state, and all per-page MVU snapshots
+  const allMcAliasesSet = new Set<string>();
+  const pushMcAlias = (v?: string) => {
+    const t = String(v || '').trim();
+    if (t.length >= 2) allMcAliasesSet.add(t);
+  };
+  pushMcAlias(options.mcName);
+  pushMcAlias(extractMcNameFromMvuState(options.latestMvuState));
+  if (options.mvuSnapshotsByPage) {
+    for (const snap of Object.values(options.mvuSnapshotsByPage)) {
+      pushMcAlias(extractMcNameFromMvuState(snap));
+    }
+  }
+  const allMcAliases = Array.from(allMcAliasesSet);
+
+  const mcKeys = buildMcExclusionKeySet({
+    mcName: options.mcName,
+    mvuState: options.latestMvuState,
+    extraAliases: allMcAliases,
+  });
+  const mcCoreTokens = buildMcCoreTokenSet({
+    mcName: options.mcName,
+    mvuState: options.latestMvuState,
+    extraAliases: allMcAliases,
+  });
+
+  // 1) Gather Source 1A: MVU rich hints across latest state & per-page snapshots
+  const rawMvuHints = extractNpcRichMetadataFromMvuState(options.latestMvuState);
+  if (options.mvuSnapshotsByPage) {
+    for (const snap of Object.values(options.mvuSnapshotsByPage)) {
+      const subHints = extractNpcRichMetadataFromMvuState(snap);
+      for (const [k, h] of subHints.entries()) {
+        if (!rawMvuHints.has(k)) {
+          rawMvuHints.set(k, h);
+        } else {
+          const prev = rawMvuHints.get(k)!;
+          rawMvuHints.set(k, {
+            name: prev.name,
+            roleOrRelation: prev.roleOrRelation || h.roleOrRelation,
+            status: prev.status || h.status,
+            location: prev.location || h.location,
+            affection: prev.affection || h.affection,
+          });
+        }
+      }
+    }
+  }
+
+  // Trusted 2–3 character 1-word NPC names come STRICTLY from MVU roster + active Lorebook (NEVER prose or stale dossiers)
+  const trustedShortNames: string[] = [
+    ...Array.from(rawMvuHints.values()).map((h) => h.name),
+    ...(options.lorebookCharacterNames || []),
+  ];
+
+  // Canonicalize & strictly validate MVU hints
+  const mvuHints = new Map<string, MvuNpcRichHint>();
+  for (const h of rawMvuHints.values()) {
+    const canon = validateAndCanonicalizeNpcDossierName(h.name, {
+      mcName: options.mcName,
+      mvuState: options.latestMvuState,
+      extraAliases: allMcAliases,
+      trustedShortNames,
+    });
+    if (!canon) continue;
+    const key = normalizeCharacterKey(canon);
+    if (!key) continue;
+    const prev = mvuHints.get(key);
+    mvuHints.set(key, {
+      name: canon,
+      roleOrRelation: h.roleOrRelation || prev?.roleOrRelation,
+      status: h.status || prev?.status,
+      location:
+        sanitizeMemoryLocation(h.location, 120) ||
+        sanitizeMemoryLocation(prev?.location, 120) ||
+        undefined,
+      affection: h.affection || prev?.affection,
+    });
+  }
+
+  // Existing valid dossiers (sanitized, deduplicated, and strictly filtered against MC variants & short non-roster names)
+  const existingByKey = new Map<string, DynamicNpcDossier>();
+  for (const d of sanitizeDynamicNpcDossierList(options.existingDossiers || [], {
+    mcName: options.mcName,
+    mvuState: options.latestMvuState,
+    extraAliases: allMcAliases,
+    trustedShortNames,
+  })) {
+    if (isMcNameOrVariant(d.name, mcKeys, mcCoreTokens)) continue;
+    existingByKey.set(normalizeCharacterKey(d.name), d);
+  }
+
+  // Source 1B: Active World Lorebook characters + known character names (strictly validated; knownNames NEVER bypass <4-char rule)
+  const source1NamesMap = new Map<string, string>();
+  const registerSource1 = (raw: string) => {
+    const canon = validateAndCanonicalizeNpcDossierName(raw, {
+      mcName: options.mcName,
+      mvuState: options.latestMvuState,
+      extraAliases: allMcAliases,
+      trustedShortNames,
+    });
+    if (!canon) return;
+    const key = normalizeCharacterKey(canon);
+    if (key && !source1NamesMap.has(key)) {
+      source1NamesMap.set(key, canon);
+    }
+  };
+  for (const h of mvuHints.values()) registerSource1(h.name);
+  for (const d of existingByKey.values()) registerSource1(d.name);
+  for (const lbName of options.lorebookCharacterNames || []) registerSource1(lbName);
+  for (const kn of options.knownNames || []) registerSource1(kn);
+
+  const trustedRosterList = Array.from(source1NamesMap.values());
+
+  // Pre-clean all turns once (splitting into clean paragraphs for paragraph-local location lookup)
+  const preparedPages = turns.map((turn, idx) => {
+    const pageNumber = idx + 1;
+    const cleanedAssist = cleanNarrativePreserveParagraphs(turn?.assistant || '');
+    const cleanedUser = cleanNarrativePreserveParagraphs(turn?.user || '');
+    const combined = `${cleanedUser}\n${cleanedAssist}`.trim();
+    const rawDoubleParas = cleanedAssist
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 16);
+    const paragraphs =
+      rawDoubleParas.length >= 2
+        ? rawDoubleParas
+        : cleanedAssist
+            .split(/\n+/)
+            .map((p) => p.trim())
+            .filter((p) => p.length >= 16);
+    const sentences = splitSentencesSafe(cleanedAssist).filter(
+      (s) => s.length >= 20 && s.length <= 360,
+    );
+    return {
+      pageNumber,
+      combined,
+      cleanedAssist,
+      paragraphs,
+      sentences,
+    };
+  });
+
+  // Pass 1 (Source 2 ONLY): discover genuine NPCs via strict dialogue quotes + verb or Title + Full Name
+  const discoveredByKey = new Map<string, { display: string; pages: Set<number> }>();
+  for (const p of preparedPages) {
+    if (!p.cleanedAssist) continue;
+    const strictFound = detectStrictDialogueAndTitledNpcsInText(
+      p.cleanedAssist,
+      mcKeys,
+      mcCoreTokens,
+      trustedRosterList,
+      trustedShortNames,
+    );
+    for (const rawName of strictFound) {
+      const canon = validateAndCanonicalizeNpcDossierName(rawName, {
+        mcName: options.mcName,
+        mvuState: options.latestMvuState,
+        extraAliases: allMcAliases,
+        rosterNames: trustedRosterList,
+        trustedShortNames,
+      });
+      if (!canon) continue;
+      const key = normalizeCharacterKey(canon);
+      if (!key) continue;
+      const prev = discoveredByKey.get(key);
+      if (prev) {
+        prev.pages.add(p.pageNumber);
+        if (canon.length > prev.display.length) prev.display = canon;
+      } else {
+        discoveredByKey.set(key, {
+          display: canon,
+          pages: new Set([p.pageNumber]),
+        });
+      }
+    }
+  }
+
+  // Merge titled/prefixed/suffixed aliases into canonical full names across ALL trusted & discovered NPCs
+  const allCombinedRosterNames = Array.from(
+    new Set([
+      ...trustedRosterList,
+      ...Array.from(discoveredByKey.values()).map((d) => d.display),
+    ]),
+  );
+  const allMultiWordNames = allCombinedRosterNames.filter((n) => n.includes(' '));
+  const fullSuffixMap = buildTrustedSuffixCanonicalMap(allMultiWordNames);
+
+  const finalRosterMap = new Map<string, { display: string; fromMvu: boolean }>();
+  for (const name of trustedRosterList) {
+    const canon = canonicalizeNpcDossierName(name, allCombinedRosterNames);
+    if (
+      !isValidNpcDossierName(canon, { trustedShortNames }) ||
+      isMcNameOrVariant(canon, mcKeys, mcCoreTokens)
+    ) {
+      continue;
+    }
+    const key = normalizeCharacterKey(canon);
+    if (!key) continue;
+    finalRosterMap.set(key, {
+      display: canon,
+      fromMvu: Boolean(finalRosterMap.get(key)?.fromMvu) || mvuHints.has(key),
+    });
+  }
+  for (const entry of discoveredByKey.values()) {
+    const canon = canonicalizeNpcDossierName(entry.display, allCombinedRosterNames);
+    if (
+      !isValidNpcDossierName(canon, { trustedShortNames }) ||
+      isMcNameOrVariant(canon, mcKeys, mcCoreTokens)
+    ) {
+      continue;
+    }
+    const key = normalizeCharacterKey(canon);
+    if (!key) continue;
+    if (!finalRosterMap.has(key)) {
+      finalRosterMap.set(key, { display: canon, fromMvu: mvuHints.has(key) });
+    }
+  }
+
+  // Build search aliases per canonical roster character (full name + alias keys + unambiguous surname/given-name suffix)
+  const rosterEntries = Array.from(finalRosterMap.entries()).map(([key, info]) => {
+    const aliases = new Set<string>();
+    const fullNorm = normalizeMemoryTextKey(info.display);
+    if (fullNorm) aliases.add(fullNorm);
+    // Split slash aliases like "Akainu / Sakazuki" -> "akainu", "sakazuki"
+    for (const part of info.display.split('/')) {
+      const pn = normalizeMemoryTextKey(part.trim());
+      if (pn.length >= 3) aliases.add(pn);
+    }
+    // Add known aliases from CANONICAL_NPC_ALIAS_MAP pointing to this canonical name
+    for (const [aliasNorm, targetDisplay] of Object.entries(CANONICAL_NPC_ALIAS_MAP)) {
+      if (normalizeCharacterKey(targetDisplay) === key && aliasNorm.length >= 3) {
+        aliases.add(aliasNorm);
+      }
+    }
+    const strippedTitleNorm = normalizeMemoryTextKey(
+      stripLeadingNpcTitlePrefix(info.display),
+    );
+    if (strippedTitleNorm.length >= 3) aliases.add(strippedTitleNorm);
+    const parts = fullNorm.split(' ').filter(Boolean);
+    if (parts.length >= 2) {
+      const last = parts[parts.length - 1];
+      if (last.length >= 4 && fullSuffixMap.get(last) === info.display) {
+        aliases.add(last);
+      }
+    }
+    return {
+      key,
+      display: info.display,
+      fromMvu: info.fromMvu,
+      aliases: Array.from(aliases),
+    };
+  });
+
+  interface PageMention {
+    pageNumber: number;
+    paragraphLocation: string;
+    bestSentence: string;
+    score: number;
+    mentionCount: number;
+    roleCue?: string;
+  }
+
+  const npcLedger = new Map<
+    string,
+    {
+      displayName: string;
+      totalMentions: number;
+      pages: Map<number, PageMention>;
+    }
+  >();
+
+  // Pass 2: scan every page for exact mentions, paragraph-local geographical locations, role cues & best memorable events
+  for (const p of preparedPages) {
+    if (!p.combined) continue;
+    const paddedNorm = ` ${normalizeMemoryTextKey(p.combined)} `;
+    for (const npc of rosterEntries) {
+      let mentionCount = 0;
+      for (const alias of npc.aliases) {
+        const needle = ` ${alias} `;
+        let idx = paddedNorm.indexOf(needle);
+        while (idx >= 0) {
+          mentionCount += 1;
+          idx = paddedNorm.indexOf(needle, idx + needle.length - 1);
+        }
+      }
+      if (mentionCount === 0) continue;
+
+      // Extract geographical location ONLY from paragraphs mentioning this NPC (latest paragraph first)
+      let paragraphLocation = '';
+      for (let pi = p.paragraphs.length - 1; pi >= 0; pi -= 1) {
+        const para = p.paragraphs[pi];
+        const paraNorm = ` ${normalizeMemoryTextKey(para)} `;
+        if (npc.aliases.some((a) => paraNorm.includes(` ${a} `))) {
+          const foundLoc = extractGeographicalLocationFromParagraph(para);
+          if (foundLoc) {
+            paragraphLocation = foundLoc;
+            break;
+          }
+        }
+      }
+
+      let bestSentence = '';
+      let bestScore = -1;
+      let detectedRole = '';
+
+      for (const sent of p.sentences) {
+        const sentPadded = ` ${normalizeMemoryTextKey(sent)} `;
+        const mentionsHere = npc.aliases.some((a) => sentPadded.includes(` ${a} `));
+        if (!mentionsHere) continue;
+
+        if (!detectedRole) {
+          for (const rc of NPC_ROLE_CUE_PATTERNS) {
+            if (rc.re.test(sent)) {
+              detectedRole = rc.label;
+              break;
+            }
+          }
+        }
+
+        let sc = mentionCount;
+        if (DIALOGUE_QUOTE_RE.test(sent)) sc += 6;
+        if (PLOT_CONFRONTATION_RE.test(sent)) sc += 8;
+        if (PLOT_DEAL_AGREEMENT_RE.test(sent)) sc += 8;
+        if (PLOT_MOVEMENT_TURN_RE.test(sent)) sc += 6;
+        if (PLOT_SKILL_ITEM_QUEST_RE.test(sent)) sc += 5;
+        if (CHARACTER_INTERACTION_VERB_RE.test(sent)) sc += 4;
+        if (sent.length >= 45 && sent.length <= 220) sc += 4;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestSentence = sent;
+        }
+      }
+
+      let ledger = npcLedger.get(npc.key);
+      if (!ledger) {
+        ledger = {
+          displayName: npc.display,
+          totalMentions: 0,
+          pages: new Map(),
+        };
+        npcLedger.set(npc.key, ledger);
+      }
+      ledger.totalMentions += mentionCount;
+      ledger.pages.set(p.pageNumber, {
+        pageNumber: p.pageNumber,
+        paragraphLocation,
+        bestSentence: bestSentence || trimClean(p.sentences[0] || '', 160),
+        score: bestScore,
+        mentionCount,
+        roleCue: detectedRole || undefined,
+      });
+    }
+  }
+
+  // Ensure MVU companions/relationships with zero prose mentions still receive a clean dossier card
+  for (const [key, hint] of mvuHints.entries()) {
+    if (isMcNameOrVariant(hint.name, mcKeys, mcCoreTokens) || npcLedger.has(key)) continue;
+    npcLedger.set(key, {
+      displayName: hint.name,
+      totalMentions: 1,
+      pages: new Map([
+        [
+          turns.length,
+          {
+            pageNumber: turns.length,
+            paragraphLocation: sanitizeMemoryLocation(hint.location, 120),
+            bestSentence: hint.status || '',
+            score: 1,
+            mentionCount: 1,
+            roleCue: hint.roleOrRelation,
+          },
+        ],
+      ]),
+    });
+  }
+
+  const updates: LocalNpcDossierExtractedUpdate[] = [];
+  for (const [key, ledger] of npcLedger.entries()) {
+    const sortedPages = Array.from(ledger.pages.values()).sort(
+      (a, b) => a.pageNumber - b.pageNumber,
+    );
+    if (!sortedPages.length) continue;
+
+    // If focusPageNumber is specified (per-turn incremental update), only emit NPCs present on that page
+    if (
+      typeof options.focusPageNumber === 'number' &&
+      options.focusPageNumber >= 1 &&
+      !ledger.pages.has(options.focusPageNumber)
+    ) {
+      continue;
+    }
+
+    const latestMention = sortedPages[sortedPages.length - 1];
+    const hint = mvuHints.get(key);
+    const existing = existingByKey.get(key);
+
+    const roleLabel =
+      hint?.roleOrRelation ||
+      sortedPages.find((pm) => pm.roleCue)?.roleCue ||
+      '';
+    const affLabel = hint?.affection ? `Hảo cảm/Mức độ: ${hint.affection}` : '';
+
+    // Location STRICTLY comes from this NPC's own MVU location or nearest paragraph mentioning this NPC (NEVER MC's title/defaultLoc)
+    const latestRealLoc =
+      sanitizeMemoryLocation(hint?.location, 120) ||
+      sanitizeMemoryLocation(latestMention.paragraphLocation, 120) ||
+      sanitizeMemoryLocation(
+        [...sortedPages].reverse().find((pm) => pm.paragraphLocation)?.paragraphLocation,
+        120,
+      ) ||
+      sanitizeMemoryLocation(existing?.location, 120) ||
+      '';
+    const finalLocation = latestRealLoc || UNKNOWN_NPC_LOCATION_LABEL;
+
+    const latestStatusSnippet = trimClean(
+      hint?.status || latestMention.bestSentence || '',
+      170,
+    );
+    const impressionParts = [
+      roleLabel ? `Vai trò: ${roleLabel}` : '',
+      affLabel,
+      latestStatusSnippet ? `Hiện tại (Tr. ${latestMention.pageNumber}): ${latestStatusSnippet}` : '',
+    ].filter(Boolean);
+    const computedImpression = trimClean(impressionParts.join(' · '), 295);
+
+    // Pick 2–3 most memorable events across distinct pages (preserving chronological order)
+    const rankedMoments = [...sortedPages]
+      .filter((pm) => pm.bestSentence && pm.bestSentence.length >= 18)
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          b.mentionCount - a.mentionCount ||
+          b.pageNumber - a.pageNumber,
+      )
+      .slice(0, 3)
+      .sort((a, b) => a.pageNumber - b.pageNumber);
+
+    const memorableEventsText = rankedMoments
+      .map((pm) => `[Tr. ${pm.pageNumber}] ${trimClean(pm.bestSentence, 140)}`)
+      .join(' ; ');
+
+    const finalImpression =
+      existing?.latestImpression &&
+      existing.latestImpression.length >= 60 &&
+      existing.lastSeenPage >= latestMention.pageNumber
+        ? existing.latestImpression
+        : computedImpression ||
+          existing?.latestImpression ||
+          `Xuất hiện gần nhất tại Trang ${latestMention.pageNumber}.`;
+
+    const finalEvents =
+      existing?.activeGoalOrSecret &&
+      existing.activeGoalOrSecret.length >= 120 &&
+      existing.lastSeenPage >= latestMention.pageNumber
+        ? existing.activeGoalOrSecret
+        : trimClean(
+            memorableEventsText ||
+              existing?.activeGoalOrSecret ||
+              `Gắn liền với diễn biến tại Trang ${latestMention.pageNumber}.`,
+            470,
+          );
+
+    updates.push({
+      name: ledger.displayName,
+      lastSeenPage: Math.max(latestMention.pageNumber, existing?.lastSeenPage || 1),
+      latestImpression: finalImpression,
+      activeGoalOrSecret: finalEvents,
+      location: finalLocation,
+    });
+  }
+
+  return updates
+    .sort((a, b) => b.lastSeenPage - a.lastSeenPage)
     .slice(0, MAX_DYNAMIC_NPC_DOSSIERS);
 }
 
@@ -6125,7 +8459,7 @@ export function filterContextAwareNpcDossiers(options: {
       active.push(dossier);
     }
   }
-  return active.slice(0, options.maxActive ?? 10);
+  return active.slice(0, options.maxActive ?? 16);
 }
 
 export function buildDynamicNpcDossierPromptBlock(
@@ -6134,7 +8468,7 @@ export function buildDynamicNpcDossierPromptBlock(
 ): string {
   if (!dossiers || dossiers.length === 0) return '';
   const extendedVrMode = Boolean(options?.extendedVrMode);
-  const maxChars = options?.maxChars ?? (extendedVrMode ? 4200 : 2400);
+  const maxChars = options?.maxChars ?? (extendedVrMode ? 5600 : 4200);
   const lines: string[] = [];
   let chars = extendedVrMode ? 420 : 180;
   for (const d of dossiers) {
@@ -6548,18 +8882,30 @@ export function mergeMemoryWithExtrasCache(
 
   const stateDossiers = sanitizeDynamicNpcDossierList(memory.npcDossiers);
   const cacheDossiers = sanitizeDynamicNpcDossierList(cached.npcDossiers);
-  const dossierMap = new Map<string, DynamicNpcDossier>();
-  for (const d of [...stateDossiers, ...cacheDossiers]) {
-    const k = normalizeCharacterKey(d.name);
-    if (!k) continue;
-    const prev = dossierMap.get(k);
-    if (!prev || d.lastSeenPage > prev.lastSeenPage || (d.updatedAt || 0) > (prev.updatedAt || 0)) {
-      dossierMap.set(k, d);
+  const latestStateDossierTs = Math.max(
+    0,
+    ...stateDossiers.map((d) => d.updatedAt || 0),
+  );
+  const cacheAuthoritativeDossiers =
+    replacedAt > 0 &&
+    cached.npcDossiers !== undefined &&
+    replacedAt >= latestStateDossierTs;
+
+  let mergedDossiers: DynamicNpcDossier[];
+  if (cacheAuthoritativeDossiers) {
+    mergedDossiers = cacheDossiers;
+  } else {
+    const dossierMap = new Map<string, DynamicNpcDossier>();
+    for (const d of [...stateDossiers, ...cacheDossiers]) {
+      const k = normalizeCharacterKey(d.name);
+      if (!k) continue;
+      const prev = dossierMap.get(k);
+      if (!prev || d.lastSeenPage > prev.lastSeenPage || (d.updatedAt || 0) > (prev.updatedAt || 0)) {
+        dossierMap.set(k, d);
+      }
     }
+    mergedDossiers = sanitizeDynamicNpcDossierList(Array.from(dossierMap.values()));
   }
-  const mergedDossiers = Array.from(dossierMap.values())
-    .sort((a, b) => b.lastSeenPage - a.lastSeenPage || (b.updatedAt || 0) - (a.updatedAt || 0))
-    .slice(0, MAX_DYNAMIC_NPC_DOSSIERS);
 
   return {
     ...memory,
