@@ -31,9 +31,9 @@ interface ProseRendererProps {
 }
 
 const RAW_META_OPEN_TAG_RE =
-  /<(?:thinking|thought|reasoning|analysis|plan|outline|draft|scratchpad|cot|preset|meta|system)\b[^>]*>/gi;
+  /<(?:lk_cot|tawa_cot|cot|thinking|thought|think|reasoning|reflection|analysis|plan|outline|draft|scratchpad|preset|meta|system)\b[^>]*>/gi;
 const RAW_META_CLOSE_TAG_RE =
-  /<\/(?:thinking|thought|reasoning|analysis|plan|outline|draft|scratchpad|cot|preset|meta|system)\s*>/gi;
+  /<\/(?:lk_cot|tawa_cot|cot|thinking|thought|think|reasoning|reflection|analysis|plan|outline|draft|scratchpad|preset|meta|system)\s*>/gi;
 
 function updateMetaBlockDepth(
   line: string,

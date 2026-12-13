@@ -42,10 +42,28 @@ const POST_STORY_MARKERS: RegExp[] = [
 ];
 
 const DRAFT_TAG_NAMES =
-  'thinking|thought|think|reasoning|analysis|plan|outline|draft|scratchpad|cot|preset|meta';
+  'lk_cot|tawa_cot|cot|thinking|thought|think|reasoning|reflection|analysis|plan|outline|draft|scratchpad|preset|meta';
+
+const EXPLICIT_COT_TAG_RE =
+  /^(?:lk_cot|tawa_cot|cot|thinking|thought|think|reasoning|reflection)$/i;
+
+const NORMALIZE_ESCAPED_DRAFT_TAG_RE = new RegExp(
+  `(?:&lt;|＜)\\s*(\\/?)\\s*(${DRAFT_TAG_NAMES})\\b[^>&＞\\r\\n]*?(?:&gt;|＞)`,
+  'gi',
+);
+
+const NORMALIZE_SPACED_DRAFT_OPEN_RE = new RegExp(
+  `<\\s+(${DRAFT_TAG_NAMES})\\b([^>]*)>`,
+  'gi',
+);
+
+const NORMALIZE_SPACED_DRAFT_CLOSE_RE = new RegExp(
+  `<\\s*\\/\\s*(${DRAFT_TAG_NAMES})\\s*>`,
+  'gi',
+);
 
 const PAIRED_DRAFT_TAG_RE = new RegExp(
-  `<(${DRAFT_TAG_NAMES})\\b[^>]*>([\\s\\S]*?)<\\/\\1>`,
+  `<(${DRAFT_TAG_NAMES})\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>`,
   'gi',
 );
 
@@ -430,8 +448,13 @@ function extractPresetSteps(draftText: string, primaryTag: string): ParsedPreset
 
   if (!steps.length && draftText.trim()) {
     const fallbackByTag: Record<string, string> = {
+      lk_cot: 'Đang suy nghĩ (CoT)',
+      tawa_cot: 'Đang suy nghĩ (TAWA CoT)',
+      cot: 'Đang suy luận (CoT)',
       thinking: 'Đang suy nghĩ & lập dàn ý',
+      think: 'Đang suy nghĩ & lập dàn ý',
       thought: 'Đang phân tích mạch truyện',
+      reflection: 'Đang đối chiếu mạch truyện',
       plan: 'Đang lập kế hoạch phân cảnh',
       outline: 'Đang phác thảo dàn ý',
       draft: 'Đang viết bản nháp',
@@ -474,17 +497,38 @@ export function parseStoryTurnStream(
     : stripHiddenSceneAuditTags(bodyPart, { isStreaming });
   let hasOpenDraft = false;
 
-  // 1. Collect paired <thinking>...</thinking>, <plan>...</plan>, <draft>...</draft>, etc.
-  PAIRED_DRAFT_TAG_RE.lastIndex = 0;
-  working = working.replace(PAIRED_DRAFT_TAG_RE, (_full, tag: string, inner: string) => {
-    primaryTag = tag || primaryTag;
-    if (inner && inner.trim()) {
-      draftSegments.push(inner.trim());
-    }
-    return '\n';
-  });
+  // Normalize HTML-escaped, fullwidth, or space-padded CoT/thinking tags (e.g. `< lk_cot >`, `&lt;lk_cot&gt;`)
+  if (!showRawTags && working) {
+    working = working
+      .replace(
+        NORMALIZE_ESCAPED_DRAFT_TAG_RE,
+        (_m, slash: string, tag: string) =>
+          slash ? `</${tag}>` : `<${tag}>`,
+      )
+      .replace(NORMALIZE_SPACED_DRAFT_OPEN_RE, '<$1$2>')
+      .replace(NORMALIZE_SPACED_DRAFT_CLOSE_RE, '</$1>');
+  }
 
-  // 2. Handle orphan closing </thinking> (common when Prefill starts with <thinking>...)
+  // 1. Collect paired <lk_cot>...</lk_cot>, <tawa_cot>...</tawa_cot>, <cot>...</cot>, <thinking>...</thinking>, <reasoning>...</reasoning>, etc.
+  // Loop up to 4 passes to safely unwrap nested CoT blocks (e.g. <thinking><lk_cot>...</lk_cot></thinking>)
+  for (let pass = 0; pass < 4; pass += 1) {
+    let matchedAny = false;
+    PAIRED_DRAFT_TAG_RE.lastIndex = 0;
+    working = working.replace(
+      PAIRED_DRAFT_TAG_RE,
+      (_full, tag: string, inner: string) => {
+        matchedAny = true;
+        primaryTag = tag || primaryTag;
+        if (inner && inner.trim()) {
+          draftSegments.push(inner.trim());
+        }
+        return '\n';
+      },
+    );
+    if (!matchedAny) break;
+  }
+
+  // 2. Handle orphan closing </thinking> / </lk_cot> (common when Prefill starts with an opening CoT tag)
   let lastCloseIdx = -1;
   let lastCloseLen = 0;
   let closeMatch: RegExpExecArray | null;
@@ -515,22 +559,46 @@ export function parseStoryTurnStream(
     working = working.slice(storyOpenMatch.index + storyOpenMatch[0].length);
   }
 
-  // 4. Handle still-open <thinking> / <plan> / <draft> while streaming
+  // 4. Handle still-open <lk_cot> / <tawa_cot> / <cot> / <thinking> / <reasoning> / <plan> / <draft> while streaming or unclosed
   const openMatch = ORPHAN_OPEN_DRAFT_RE.exec(working);
   if (openMatch) {
     primaryTag = openMatch[1] || primaryTag;
+    const isExplicitCotTag = EXPLICIT_COT_TAG_RE.test(openMatch[1] || '');
     const beforeOpen = working.slice(0, openMatch.index).trim();
     const afterOpen = working.slice(openMatch.index + openMatch[0].length);
 
-    // Check if the model forgot to close </thinking> and already transitioned into Vietnamese prose or <wave_mind>
     const paras = afterOpen.split(/\n{2,}/);
-    const storyStartParaIdx = paras.findIndex(
-      (p) =>
-        /<wave_mind\b/i.test(p) ||
-        (p.trim().length > 24 &&
-          VIET_PROSE_CHAR_RE.test(p) &&
-          !LEADING_PLAN_LINE_RE.test(p.trim())),
-    );
+    let storyStartParaIdx = -1;
+
+    if (isStreaming && isExplicitCotTag) {
+      // During streaming, keep all Vietnamese/English CoT text inside draftSegments until the closing tag arrives
+      // (only break out early if an explicit story/UI block tag begins).
+      storyStartParaIdx = paras.findIndex((p) =>
+        /<(?:wave_mind|fate_ui)\b/i.test(p),
+      );
+    } else if (!isStreaming && beforeOpen.length > 24 && isExplicitCotTag) {
+      // Completed turn with an unclosed trailing CoT block (e.g., max_tokens cutoff): keep it collapsed in draftSegments.
+      storyStartParaIdx = -1;
+    } else {
+      // Completed turn (or generic draft tag) where model forgot to close the tag before Vietnamese prose
+      storyStartParaIdx = paras.findIndex((p) => {
+        const trimmed = p.trim();
+        if (/<(?:wave_mind|fate_ui)\b/i.test(trimmed)) return true;
+        if (
+          isExplicitCotTag &&
+          /^(?:[-*+•>]\s|\d+[.)]\s|#{1,4}\s|\*\*|__|\[|---+$|={3,}$)/.test(
+            trimmed,
+          )
+        ) {
+          return false;
+        }
+        return (
+          trimmed.length > 24 &&
+          VIET_PROSE_CHAR_RE.test(trimmed) &&
+          !LEADING_PLAN_LINE_RE.test(trimmed)
+        );
+      });
+    }
 
     if (storyStartParaIdx >= 0) {
       const draftPart = paras.slice(0, storyStartParaIdx).join('\n\n').trim();
@@ -670,6 +738,14 @@ export function parseStoryTurnStream(
 
   // While streaming with raw tags hidden, hold back an incomplete trailing `<...` tag fragment
   if (isStreaming && !showRawTags) {
+    if (
+      !hasOpenDraft &&
+      /^\s*<(?:l|lk|lk_|lk_c|lk_co|lk_cot|ta|taw|tawa|tawa_|tawa_c|tawa_co|tawa_cot|c|co|cot|t|th|thi|thin|think|thinki|thinkin|thinking|tho|thou|thoug|though|thought|r|re|rea|reas|reaso|reason|reasoni|reasonin|reasoning|ref|refl|refle|reflec|reflect|reflecti|reflectio|reflection)\b[^>]*$/i.test(
+        sanitizedWorking,
+      )
+    ) {
+      hasOpenDraft = true;
+    }
     sanitizedWorking = sanitizedWorking.replace(
       /<\/?(?:[a-zA-Z_][a-zA-Z0-9_\s="-]{0,48})?$/,
       '',
@@ -730,7 +806,7 @@ export function splitNarrativeAndMeta(
 }
 
 const PARTIAL_LEADING_DRAFT_START_RE =
-  /^\s*(?:<(?:t|th|thi|thin|think|thinki|thinkin|thinking|tho|thou|thoug|though|thought|r|re|rea|reas|reaso|reason|reasoni|reasonin|reasoning|a|an|ana|anal|analy|analys|analysi|analysis|p|pl|pla|plan|pr|pre|pres|prese|preset|o|ou|out|outl|outli|outlin|outline|d|dr|dra|draf|draft|s|sc|scr|scra|scrat|scratc|scratch|c|co|cot|m|me|met|meta)\b|\*\*|__|#{1,4}\s|\[|\d+[.)]\s*(?:\[|\*\*|__))/i;
+  /^\s*(?:<(?:l|lk|lk_|lk_c|lk_co|lk_cot|ta|taw|tawa|tawa_|tawa_c|tawa_co|tawa_cot|t|th|thi|thin|think|thinki|thinkin|thinking|tho|thou|thoug|though|thought|r|re|rea|reas|reaso|reason|reasoni|reasonin|reasoning|ref|refl|refle|reflec|reflect|reflecti|reflectio|reflection|a|an|ana|anal|analy|analys|analysi|analysis|p|pl|pla|plan|pr|pre|pres|prese|preset|o|ou|out|outl|outli|outlin|outline|d|dr|dra|draf|draft|s|sc|scr|scra|scrat|scratc|scratch|c|co|cot|m|me|met|meta)\b|\*\*|__|#{1,4}\s|\[|\d+[.)]\s*(?:\[|\*\*|__))/i;
 
 const LEADING_BOLD_OR_META_LINE_RE =
   /^(?:[-*+•>]\s*)?(?:\d+[.)]\s*)?(?:#{1,4}\s+\S|(?:\*\*|__)[^*_\n]{2,96}(?:\*\*|__)|---+$|={3,}$|(?:kiểm\s+tra\s+nhanh|vị\s+trí\s+quan\s+sát|từ\s+ngữ\s+trực\s+diện|vật\s+lý\s+cơ\s+thể|ngũ\s+quan\s*&\s*thể\s+thái|trang\s+phục\s*&\s*trang\s+điểm)\s*[:(])/i;
@@ -785,9 +861,10 @@ export function getLeadingDraftEndOffset(raw: string): number {
     cursor += storyMatch.index + storyMatch[0].length;
   }
 
-  // 3. Handle still-open <thinking> / <plan> / <draft> block while streaming
+  // 3. Handle still-open <lk_cot> / <tawa_cot> / <cot> / <thinking> / <reasoning> / <plan> / <draft> block while streaming
   const openMatch = ORPHAN_OPEN_DRAFT_RE.exec(scanText.slice(cursor));
   if (openMatch) {
+    const isExplicitCotTag = EXPLICIT_COT_TAG_RE.test(openMatch[1] || '');
     const beforeOpen = scanText.slice(cursor, cursor + openMatch.index).trim();
     const beforeHasVietStory =
       beforeOpen.length > 24 &&
@@ -800,6 +877,16 @@ export function getLeadingDraftEndOffset(raw: string): number {
     if (!beforeHasVietStory) {
       const afterOpenStart = cursor + openMatch.index + openMatch[0].length;
       const afterOpen = scanText.slice(afterOpenStart);
+
+      if (isExplicitCotTag) {
+        // Never leak Vietnamese CoT paragraphs inside an unclosed <lk_cot>/<tawa_cot>/<cot>/<thinking>/<reasoning> while streaming
+        const explicitStoryMarker = /<(?:wave_mind|fate_ui)\b/i.exec(afterOpen);
+        if (explicitStoryMarker) {
+          return afterOpenStart + explicitStoryMarker.index;
+        }
+        return scanText.length;
+      }
+
       const sepRe = /\r?\n\s*\r?\n/g;
       let pStart = 0;
       let sepMatch: RegExpExecArray | null;
@@ -1100,7 +1187,7 @@ export function extractVisualMemoryFromText(
   if (!source || !/<visual_memory\b/i.test(source)) return '';
 
   const withoutDrafts = source.replace(
-    /<(?:thinking|thought|plan|draft|analysis|reasoning|reflection)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|plan|draft|analysis|reasoning|reflection)\s*>/gi,
+    /<(?:lk_cot|tawa_cot|cot|thinking|thought|think|plan|draft|analysis|reasoning|reflection)\b[^>]*>[\s\S]*?<\/(?:lk_cot|tawa_cot|cot|thinking|thought|think|plan|draft|analysis|reasoning|reflection)\s*>/gi,
     '',
   );
 
@@ -1371,18 +1458,18 @@ export function extractSubstantiveStoryText(raw: string): string {
   const parsed = parseStoryTurnStream(original, false, false);
   let candidate = parsed.mainText || '';
 
-  // Extra safety pass to remove any lingering <thought>/<thinking>/<think>/<reasoning> tags or blocks
+  // Extra safety pass to remove any lingering <lk_cot>/<tawa_cot>/<cot>/<thought>/<thinking>/<think>/<reasoning> tags or blocks
   candidate = candidate
     .replace(
-      /<(thought|thinking|think|reasoning|analysis|plan|outline|draft|scratchpad|cot|preset|meta)\b[^>]*>[\s\S]*?<\/\1>/gi,
+      /<(lk_cot|tawa_cot|cot|thought|thinking|think|reasoning|reflection|analysis|plan|outline|draft|scratchpad|preset|meta)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
       '',
     )
     .replace(
-      /^[\s\S]*?<\/(thought|thinking|think|reasoning|analysis|plan|outline|draft|scratchpad|cot|preset|meta)\s*>/i,
+      /^[\s\S]*?<\/(lk_cot|tawa_cot|cot|thought|thinking|think|reasoning|reflection|analysis|plan|outline|draft|scratchpad|preset|meta)\s*>/i,
       '',
     )
     .replace(
-      /<(thought|thinking|think|reasoning|analysis|plan|outline|draft|scratchpad|cot|preset|meta)\b[^>]*>[\s\S]*$/i,
+      /<(lk_cot|tawa_cot|cot|thought|thinking|think|reasoning|reflection|analysis|plan|outline|draft|scratchpad|preset|meta)\b[^>]*>[\s\S]*$/i,
       '',
     )
     .replace(STORY_WRAPPER_TAG_STRIP_RE, '')

@@ -54,9 +54,9 @@ const SUPPORTED_STANDALONE_TYPES = new Set([
 ]);
 
 const TECHNICAL_TAG_BLOCK_RE =
-  /<(UpdateVariable|Analysis|JSONPatch|thinking|think)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
+  /<(UpdateVariable|Analysis|JSONPatch|lk_cot|tawa_cot|cot|thinking|thought|think|reasoning|reflection)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
 const STRAY_TECHNICAL_TAG_RE =
-  /<\/?(?:UpdateVariable|Analysis|JSONPatch|thinking|think|content)\b[^>]*>/gi;
+  /<\/?(?:UpdateVariable|Analysis|JSONPatch|lk_cot|tawa_cot|cot|thinking|thought|think|reasoning|reflection|content)\b[^>]*>/gi;
 
 const FATE_UI_OPEN_LINE_RE = /^<fate_ui\b[^>]*>$/i;
 const FATE_UI_CLOSE_LINE_RE = /^<\/fate_ui\s*>$/i;

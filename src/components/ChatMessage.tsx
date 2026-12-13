@@ -2524,14 +2524,16 @@ export const ChatMessage = memo(function ChatMessage({
                     <span className="truncate font-semibold text-slate-200">
                       {isStreamingCurrentPage && parsedAi.inDraftPhase
                         ? parsedAi.currentStepLabel ||
-                          'Đang xử lý preset & dàn ý...'
+                          'Đang suy nghĩ & xử lý preset...'
                         : parsedAi.steps.length > 1
-                          ? `Đã xử lý ${parsedAi.steps.length} bước preset / suy nghĩ`
-                          : 'Khối suy nghĩ / preset đã thu gọn'}
+                          ? `Suy nghĩ của AI (${parsedAi.steps.length} bước đã thu gọn)`
+                          : 'Suy nghĩ của AI (đã thu gọn)'}
                     </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-slate-400">
-                    <span>{localDraftExpanded ? 'Thu gọn' : 'Xem nháp'}</span>
+                    <span>
+                      {localDraftExpanded ? 'Thu gọn' : 'Xem suy nghĩ'}
+                    </span>
                     {localDraftExpanded ? (
                       <ChevronUp className="h-3.5 w-3.5" />
                     ) : (
