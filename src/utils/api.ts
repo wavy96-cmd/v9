@@ -10051,7 +10051,7 @@ export async function runWorkingScratchpadUpdate(options: {
           ]
         : []),
       'a) immediate_goal: 1 câu ngắn nêu mục tiêu ngay trước mắt trong cảnh hiện tại.',
-      `b) present_npcs: danh sách tối đa ${WORKING_SCRATCHPAD_MAX_NPCS} NPC đang có mặt VÀ có lời thoại hoặc hành động tương tác trực tiếp trong cảnh chính của trang (kể cả cảnh tập thể đông người và NPC tên 1 từ như Nami, Chopper, Franky, Brook, Jinbe, Neptune...). KHÔNG bốc riêng các nhân vật chỉ xuất hiện thoáng qua ở đoạn cắt cảnh vĩ thanh/ngoại cảnh cuối trang nếu họ không tham gia cuộc hội thoại chính. ⚠️ TUYỆT ĐỐI KHÔNG đưa Nhân vật chính (${effectiveMcName || 'Main'}) vào danh sách này!`,
+      `b) present_npcs: danh sách tối đa ${WORKING_SCRATCHPAD_MAX_NPCS} TÊN RIÊNG của các NPC đang có mặt trong cảnh chính của trang (bao gồm cả các thành viên được nhắc giữa câu trong cảnh tập thể đông người và tên 1 từ như Nami, Chopper, Franky, Luffy, Zoro, Sanji, Usopp, Nico Robin, Brook, Jinbe, Neptune...). KHÔNG bốc riêng các nhân vật chỉ xuất hiện thoáng qua ở đoạn cắt cảnh vĩ thanh/ngoại cảnh cuối trang. ⚠️ TUYỆT ĐỐI KHÔNG đưa đại từ xưng hô / danh xưng chung (Ngài, Ta, Ngươi, Hắn, Nàng, Chàng, Thiếp, Lão, Gã, Ả, Tên, Kẻ, Bệ hạ, Nữ hoàng, Thuyền trưởng, Đô đốc, Phu quân, Bà xã, Quạ thần, Thần quạ...) và TUYỆT ĐỐI KHÔNG đưa Nhân vật chính (${effectiveMcName || 'Main'}) vào danh sách này!`,
       'c) active_items: CHỈ ghi các vật phẩm/trang bị/vũ khí/bảo vật/tiền tệ quan trọng thực sự được nhận, rút ra, trang bị, mở rương hoặc giao dịch trong lượt này (VD: danh kiếm, Trái Ác Quỷ, Beli, vàng ròng, đá quý, pháp bảo). TUYỆT ĐỐI KHÔNG ghi động từ/cụm từ mô tả ("mang ra", "bật dậy", "mang theo sự nghiêm túc") hay đồ ăn thức uống lặt vặt ("chén rượu nhỏ"). Nếu lượt này không có biến động vật phẩm quan trọng -> trả về mảng rỗng [].',
       'd) active_promises: tối đa 5 lời hứa / kèo / hẹn giao dịch vừa chốt hoặc còn hiệu lực ngay lúc này.',
       knownNpcCandidates.length > 0
@@ -10063,7 +10063,7 @@ export async function runWorkingScratchpadUpdate(options: {
       '',
       `[NHÁP TRƯỚC ĐÓ]:\n${prevBlock}`,
       '',
-      `[TRANG ${completedTurnCount}]:\n${cleanUser ? `Hành động: ${trimToCleanSentence(cleanUser, 360)}\n` : ''}Diễn biến: ${trimToCleanSentence(mainSceneAssistant, extendedVrMode ? 2800 : 2200)}`,
+      `[TRANG ${completedTurnCount}]:\n${cleanUser ? `Hành động: ${trimToCleanSentence(cleanUser, 360)}\n` : ''}Diễn biến: ${trimToCleanSentence(mainSceneAssistant, extendedVrMode ? 4800 : 3800)}`,
       '',
       extendedVrMode
         ? 'CHỈ trả về đúng 1 JSON hợp lệ: {"mc_location_status":"...","vr_layer":"...","irl_layer":"...","immediate_goal":"...","present_npcs":["..."],"active_items":[],"active_promises":["..."]}'
@@ -11842,8 +11842,8 @@ export async function runMemoryBackfillForOldSave(options: {
           : cleanNarrativePreserveParagraphs(stripStoryPlanningAndMeta(t.assistant || '')),
         isLatestPage
           ? extendedVrMode
-            ? 2800
-            : 2200
+            ? 4800
+            : 3800
           : extendedVrMode
             ? 1000
             : 700,
@@ -11918,7 +11918,7 @@ export async function runMemoryBackfillForOldSave(options: {
             ]
           : []),
         'a) immediate_goal: 1 câu ngắn nêu mục tiêu ngay trước mắt ở cảnh cuối cùng.',
-        `b) present_npcs: tối đa ${WORKING_SCRATCHPAD_MAX_NPCS} NPC đang có mặt VÀ có lời thoại hoặc hành động tương tác trực tiếp trong cảnh chính của Trang ${totalPages} (kể cả cảnh tập thể đông người và tên 1 từ như Nami, Chopper, Franky, Brook, Jinbe, Neptune...). KHÔNG bốc riêng các nhân vật chỉ xuất hiện thoáng qua ở đoạn cắt cảnh vĩ thanh/ngoại cảnh cuối trang nếu họ không tham gia cuộc hội thoại chính. ⚠️ TUYỆT ĐỐI KHÔNG đưa Nhân vật chính (${effectiveMcName || 'Main'}) vào danh sách này!`,
+        `b) present_npcs: tối đa ${WORKING_SCRATCHPAD_MAX_NPCS} TÊN RIÊNG của các NPC đang có mặt trong cảnh chính của Trang ${totalPages} (bao gồm cả các thành viên được nhắc giữa câu trong cảnh tập thể đông người và tên 1 từ như Nami, Chopper, Franky, Luffy, Zoro, Sanji, Usopp, Nico Robin, Brook, Jinbe, Neptune...). KHÔNG bốc riêng các nhân vật chỉ xuất hiện thoáng qua ở đoạn cắt cảnh vĩ thanh/ngoại cảnh cuối trang. ⚠️ TUYỆT ĐỐI KHÔNG đưa đại từ xưng hô / danh xưng chung (Ngài, Ta, Ngươi, Hắn, Nàng, Chàng, Thiếp, Lão, Gã, Ả, Tên, Kẻ, Bệ hạ, Nữ hoàng, Thuyền trưởng, Đô đốc, Phu quân, Bà xã, Quạ thần, Thần quạ...) và TUYỆT ĐỐI KHÔNG đưa Nhân vật chính (${effectiveMcName || 'Main'}) vào danh sách này!`,
         'c) active_items: CHỈ ghi vật phẩm/trang bị/vũ khí/bảo vật/tiền tệ quan trọng thực sự được nhận, rút ra, trang bị, mở rương hoặc giao dịch ở trang cuối cùng (VD: danh kiếm, Trái Ác Quỷ, Beli, vàng ròng, đá quý, pháp bảo). TUYỆT ĐỐI KHÔNG ghi động từ/cụm từ mô tả ("mang ra", "bật dậy", "mang theo sự nghiêm túc") hay đồ ăn thức uống lặt vặt ("chén rượu nhỏ"). Nếu không có biến động vật phẩm quan trọng -> trả về mảng rỗng [].',
         'd) active_promises: tối đa 5 lời hứa / kèo còn hiệu lực lúc này.',
         knownNpcCandidates.length > 0

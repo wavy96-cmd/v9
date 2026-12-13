@@ -2949,7 +2949,136 @@ function sanitizeScratchpadShortList(
   return out;
 }
 
+const VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS = new Set([
+  // Exact user-specified Vietnamese pronouns & titles
+  'ngai',
+  'ta',
+  'nguoi',
+  'han',
+  'nang',
+  'chang',
+  'thiep',
+  'lao',
+  'ga',
+  'a',
+  'ten',
+  'ke',
+  'be ha',
+  'nu hoang',
+  'thuyen truong',
+  'do doc',
+  'phu quan',
+  'ba xa',
+  'qua than',
+  'than qua',
+  // Close standalone pronouns, honorifics & generic role titles
+  'ngai ay',
+  'han ta',
+  'nang ta',
+  'chang ta',
+  'ga ta',
+  'a ta',
+  'lao ta',
+  'lao gia',
+  'lao ba',
+  'lao nhan',
+  'ong lao',
+  'ba lao',
+  'ten nay',
+  'ten do',
+  'ten kia',
+  'ke nay',
+  'ke do',
+  'ke kia',
+  'ke dich',
+  'dich nhan',
+  'ke la',
+  'nguoi la',
+  'chung ta',
+  'chung toi',
+  'cac nguoi',
+  'bon ho',
+  'bon chung',
+  'bon han',
+  'dam nguoi',
+  'ca bang',
+  'tat ca',
+  'pho thuyen truong',
+  'pho do doc',
+  'thuy su do doc',
+  'duc vua',
+  'nha vua',
+  'vua',
+  'quoc vuong',
+  'hoang de',
+  'hoang hau',
+  'hoang tu',
+  'cong chua',
+  'thai tu',
+  'vuong gia',
+  'dai nhan',
+  'chu nhan',
+  'ong xa',
+  'vo yeu',
+  'chong yeu',
+  'tram',
+  'bon toa',
+  'bon vuong',
+  'bon cung',
+  'tai ha',
+  'cac ha',
+  'vi nay',
+  'vi kia',
+  'vi ay',
+  'su phu',
+  'su huynh',
+  'su ty',
+  'su de',
+  'su muoi',
+  'tien boi',
+  'hau boi',
+  'truong lao',
+  'tong chu',
+  'bang chu',
+  'gia chu',
+  'mon chu',
+  'thanh chu',
+  'quan gia',
+  'chuong quy',
+  'bac si',
+  'hoa tieu',
+  'kiem si',
+  'dau bep',
+  'xa thu',
+  'nhac cong',
+  'tho dong tau',
+  'lai tau',
+  'hai tac',
+  'hai quan',
+  'tuong quan',
+  'dai tuong',
+  'nguyen soai',
+  'thu linh',
+  'thuy thu',
+  'thuyen vien',
+  'dong doi',
+  'linh gac',
+  'thi ve',
+  'ho ve',
+  'thieu gia',
+  'tieu thu',
+  'cong tu',
+  'co nuong',
+  'thieu nien',
+  'thieu nu',
+  'co gai',
+  'chang trai',
+  'nguoi dan ong',
+  'nguoi phu nu',
+]);
+
 const GENERIC_NON_NPC_KEYS = new Set([
+  ...VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS,
   'main',
   'mc',
   'nvc',
@@ -2957,10 +3086,7 @@ const GENERIC_NON_NPC_KEYS = new Set([
   'nguoi choi',
   'player',
   'toi',
-  'ta',
   'minh',
-  'han',
-  'nang',
   'co',
   'anh',
   'chi',
@@ -2968,13 +3094,9 @@ const GENERIC_NON_NPC_KEYS = new Set([
   'ong',
   'ba',
   'cau',
-  'chang',
-  'lao',
-  'ga',
   'y',
   'no',
   'ho',
-  'nguoi',
   'ca nhom',
   'moi nguoi',
   'khong co',
@@ -2987,7 +3109,8 @@ const GENERIC_NON_NPC_KEYS = new Set([
 ]);
 
 const NON_NPC_SINGLE_WORDS = new Set([
-  'bien', 'troi', 'dem', 'sang', 'chieu', 'trua', 'toi', 'gio', 'nang', 'mua',
+  'ngai', 'ta', 'nguoi', 'han', 'nang', 'chang', 'thiep', 'lao', 'ga', 'a', 'ten', 'ke',
+  'bien', 'troi', 'dem', 'sang', 'chieu', 'trua', 'toi', 'gio', 'mua',
   'tau', 'thuyen', 'dao', 'phong', 'cua', 'ban', 'ghe', 'duong', 'nha', 'rung',
   'nui', 'song', 'kiem', 'sung', 'tien', 'vang', 'ruou', 'tra', 'nuoc',
   'lua', 'khoi', 'may', 'suong', 'anh', 'mat', 'tay', 'chan', 'dau', 'long',
@@ -2997,21 +3120,41 @@ const NON_NPC_SINGLE_WORDS = new Set([
   'sap', 'lai', 'thay', 'nghe', 'nhin', 'bong', 'chot', 'bat', 'ngay', 'lap', 'tuc',
   'nhung', 'tuy', 'neu', 'boi', 'vi', 'cho', 'de', 'voi', 'cua', 'tai', 'tu', 'den',
   'qua', 'ra', 'vao', 'len', 'xuong', 'di', 've', 'con', 'khong', 'chua', 'da', 'se',
-  'dam', 'bon', 'ten', 'ke', 'nhom', 'doi', 'bang', 'phe', 'quan', 'linh',
+  'dam', 'bon', 'nhom', 'doi', 'bang', 'phe', 'quan', 'linh',
   'trang', 'chuong', 'luot', 'the', 'gioi', 'tang', 'game', 'he', 'thong', 'nhiem',
-  'vua', 'hoang', 'cung', 'dien', 'quang', 'truong', 'vuong', 'quoc', 'hai', 'bo',
-  'chinh', 'phu', 'tan', 'dai', 'sanh', 'boong', 'cang', 'ben', 'thanh', 'lang',
+  'hoang', 'cung', 'dien', 'quang', 'truong', 'vuong', 'quoc', 'hai', 'bo',
+  'chinh', 'phu', 'tan', 'dai', 'sanh', 'boong', 'cang', 'thanh', 'lang',
   'tong', 'mon', 'phai', 'hoi', 'toc', 'gia', 'haki', 'beli', 'berry', 'berries',
   'sunny', 'thousand', 'merry', 'grand', 'line', 'new', 'world', 'red', 'blue',
   'super', 'yohohoho', 'shishishi', 'zehahaha', 'gurarara', 'worororo', 'mamamama',
   'dereshishi', 'fufufu', 'kishishishi', 'hahaha', 'hehehe', 'hihi', 'haha',
+  // Common Vietnamese interjections, adjectives, nouns & non-person One Piece/fantasy terms
+  'oi', 'um', 'cha', 'khoan', 'nay', 'nao', 'thoi', 'vang', 'dung', 'sai', 'hay',
+  'mau', 'nhanh', 'cuu', 'tuyet', 'that', 'sao', 'gi', 'day', 'nua', 'roi', 'xong',
+  'chao', 'tam', 'cam', 'xin', 'vui', 'buon', 'khoe', 'giong', 'khuon', 'co', 'suc',
+  'khoanh', 'khac', 'su', 'niem', 'noi', 'mot', 'chin', 'muoi', 'tram', 'nghin',
+  'ngan', 'trieu', 'ty', 'chuc', 'vai', 'nhieu', 'it', 'het', 'xem', 'biet', 'hieu',
+  'nghi', 'tin', 'yeu', 'ghet', 'so', 'lo', 'giu', 'quen', 'nho', 'xanh', 'hong',
+  'nau', 'xam', 'bac', 'sat', 'thep', 'go', 'giay', 'ao', 'mu', 'non', 'dep', 'nhan',
+  'vong', 'tui', 'hop', 'ruong', 'chia', 'khoa', 'sach', 'thu', 'tranh', 'nen',
+  'giuong', 'gac', 'san', 'vuon', 'cong', 'tuong', 'cot', 'cau', 'bai', 'vinh',
+  'vuc', 'hang', 'dong', 'thac', 'suoi', 'dat', 'cat', 'bui', 'bun', 'tuyet', 'sam',
+  'set', 'chop', 'bao', 'cola', 'poneglyph', 'poseidon', 'pluton', 'uranus', 'ryugu',
+  'gyoncorde', 'sabaody', 'marineford', 'alabasta', 'dressrosa', 'wano', 'skypiea',
+  'elbaf', 'water', 'enies', 'lobby', 'impel', 'down', 'mary', 'geoise', 'punk',
+  'hazard', 'logia', 'paramecia', 'zoan', 'gomu', 'mero', 'ope', 'gura', 'yami',
+  'pika', 'magu', 'hie', 'mera', 'soru', 'geppo', 'tekkai', 'shigan', 'rankyaku',
+  'vivre', 'card', 'log', 'pose', 'eternal', 'mushi', 'buster', 'call',
 ]);
 
 const NON_NPC_GROUP_OR_PLACE_RE =
-  /^(?:băng|đảo|vương\s*quốc|hải\s*quân|chính\s*phủ|thế\s*giới|tân\s*thế\s*giới|hoàng\s*cung|cung\s*điện|đại\s*sảnh|quảng\s*trường|con\s*tàu|chiếc\s*tàu|boong\s*tàu|tổng\s*bộ|thánh\s*địa|tông\s*môn|bang\s*hội|tổ\s*đội|nhóm|gia\s*tộc|bộ\s*tộc|làng|thành\s*phố|thành\s*trì|khu\s*vực|phòng|căn\s*phòng|quán|tửu\s*lâu|khách\s*điếm|nhà\s*hàng|bến\s*cảng|biển|đại\s*dương|trái\s*ác\s*quỷ|mũ\s*rơm|thousand\s*sunny|going\s*merry|grand\s*line|red\s*line)\b/iu;
+  /^(?:băng|đảo|quần\s*đảo|vương\s*quốc|vương\s*đô|kinh\s*đô|thủ\s*đô|đế\s*quốc|liên\s*bang|hải\s*quân|chính\s*phủ|thế\s*giới|tân\s*thế\s*giới|đại\s*hải\s*trình|hồng\s*thổ|hoàng\s*cung|long\s*cung|cung\s*điện|đại\s*sảnh|quảng\s*trường|rừng\s*hải\s*dương|con\s*tàu|chiếc\s*tàu|boong\s*tàu|chiến\s*hạm|thuyền\s*chiến|tổng\s*bộ|thánh\s*địa|tông\s*môn|bang\s*hội|công\s*hội|hiệp\s*hội|tổ\s*đội|nhóm|gia\s*tộc|bộ\s*tộc|tộc|làng|thành\s*phố|thành\s*trì|khu\s*vực|phòng|căn\s*phòng|quán|tửu\s*lâu|khách\s*điếm|nhà\s*hàng|bến\s*cảng|biển|đông\s*hải|tây\s*hải|nam\s*hải|bắc\s*hải|đại\s*dương|trái\s*ác\s*quỷ|mũ\s*rơm|thất\s*vũ\s*hải|tứ\s*hoàng|ngũ\s*lão\s*tinh|thiên\s*long\s*nhân|quân\s*cách\s*mạng|haki|lục\s*thức|hải\s*lâu\s*thạch|vũ\s*khí\s*cổ\s*đại|hệ\s*(?:logia|paramecia|zoan|thống)|bảng\s*(?:trạng\s*thái|thông\s*số|xếp\s*hạng)|hậu\s*đài|nhiệm\s*vụ|kỹ\s*năng|công\s*pháp|pháp\s*bảo|đan\s*dược|linh\s*thạch|ngân\s*lượng|phó\s*bản|bí\s*cảnh|cảnh\s*giới|khởi\s*điểm|cắt\s*cảnh|chuyển\s*cảnh|vĩ\s*thanh|ngoại\s*cảnh|tuyến\s*npc|cửu\s*xà|amazon\s*lily|thousand\s*sunny|going\s*merry|grand\s*line|red\s*line|mary\s*geoise|enies\s*lobby|impel\s*down|punk\s*hazard|whole\s*cake|laugh\s*tale|den\s*den\s*mushi|vivre\s*card|log\s*pose|eternal\s*pose|gomu\s*gomu|mero\s*mero|ope\s*ope|gura\s*gura|yami\s*yami|pika\s*pika|magu\s*magu|hie\s*hie|mera\s*mera|coup\s*de)\b/iu;
+
+const NON_NPC_PLACE_OR_THING_SUFFIX_RE =
+  /\s+(?:đảo|quốc|thành|làng|cung|điện|sảnh|cảng|biển|rừng|núi|sông|hồ|tháp|lâu|quán|phòng|đoàn|băng|hội|tông|môn|phái|tộc|quân|phủ|đài|viện|đường|phố|quận|huyện|tỉnh|châu|lục|cảnh|giới|trình|tàu|thuyền|kiếm|đao|thương|súng|trượng|giáp|đan|thạch|thẻ|bài|kinh|quyết|chưởng|quyền|trận|thức|pháp|quỷ|haki)$/iu;
 
 const NPC_HONORIFIC_TITLE_PREFIX_RE =
-  /^(?:đức\s+vua|nhà\s+vua|vua|quốc\s+vương|nữ\s+hoàng|hoàng\s+đế|hoàng\s+hậu|hoàng\s+tử|công\s+chúa|thuyền\s+trưởng|phó\s+thuyền\s+trưởng|bác\s+sĩ|hoa\s+tiêu|kiếm\s+sĩ|đầu\s+bếp|xạ\s+thủ|thợ\s+đóng\s+tàu|nhạc\s+công|lái\s+tàu|đô\s+đốc|phó\s+đô\s+đốc|thủy\s+sư\s+đô\s+đốc|đại\s+tướng|tướng\s+quân|trưởng\s+lão|tông\s+chủ|bang\s+chủ|sư\s+phụ|sư\s+huynh|sư\s+tỷ|tiền\s+bối|lão|ông|bà|anh|chị|cô|cậu|chú|bác)\s+/iu;
+  /^(?:đức\s+vua|nhà\s+vua|vua|quốc\s+vương|bệ\s+hạ|nữ\s+hoàng|hoàng\s+đế|hoàng\s+hậu|hoàng\s+tử|công\s+chúa|thuyền\s+trưởng|phó\s+thuyền\s+trưởng|bác\s+sĩ|hoa\s+tiêu|kiếm\s+sĩ|đầu\s+bếp|xạ\s+thủ|thợ\s+đóng\s+tàu|nhạc\s+công|lái\s+tàu|đô\s+đốc|phó\s+đô\s+đốc|thủy\s+sư\s+đô\s+đốc|đại\s+tướng|tướng\s+quân|trưởng\s+lão|tông\s+chủ|bang\s+chủ|sư\s+phụ|sư\s+huynh|sư\s+tỷ|tiền\s+bối|phu\s+quân|bà\s+xã|ngài|tên|kẻ|gã|ả|lão|chàng|nàng|hắn|ông|bà|anh|chị|cô|cậu|chú|bác)\s+/iu;
 
 const MVU_META_MAP_KEYS = new Set([
   'count', 'total', 'summary', 'updatedat', 'note', 'notes', 'status', 'active',
@@ -3221,11 +3364,21 @@ export function filterScratchpadPresentNpcs(
   const seen = new Set<string>();
   for (const item of rawNpcs) {
     let clean = trimClean(
-      String(item || '').replace(/^[-•*]\s*/, '').replace(/\([^)]*\)/g, '').trim(),
+      String(item || '')
+        .replace(/^[-•*]\s*/, '')
+        .replace(/\([^)]*\)/g, '')
+        .replace(/[*_`]+/g, '')
+        .trim(),
       72,
     );
     if (clean.length < 2) continue;
+    const rawNorm = normalizeMemoryTextKey(clean);
+    const rawCharKey = normalizeCharacterKey(clean);
+    if (!rawNorm || !rawCharKey) continue;
+    // Block standalone pronouns & titles BEFORE stripping honorific prefixes (e.g. "Bà Xã", "Nữ Hoàng", "Bệ Hạ", "Ngài")
+    if (mcKeys.has(rawNorm) || mcKeys.has(rawCharKey)) continue;
     if (NON_NPC_GROUP_OR_PLACE_RE.test(clean)) continue;
+
     const strippedTitle = clean.replace(NPC_HONORIFIC_TITLE_PREFIX_RE, '').trim();
     if (strippedTitle.length >= 2 && /^\p{Lu}/u.test(strippedTitle)) {
       clean = strippedTitle;
@@ -3237,6 +3390,18 @@ export function filterScratchpadPresentNpcs(
     if (NON_NPC_GROUP_OR_PLACE_RE.test(clean)) continue;
     const tokens = norm.split(' ').filter(Boolean);
     if (tokens.length === 1 && NON_NPC_SINGLE_WORDS.has(tokens[0])) continue;
+    if (
+      tokens.length >= 2 &&
+      tokens.every(
+        (t) =>
+          NON_NPC_SINGLE_WORDS.has(t) ||
+          COMMON_CAPITALIZED_STARTERS.has(t) ||
+          STOP_WORDS.has(t) ||
+          VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(t),
+      )
+    ) {
+      continue;
+    }
     if (seen.has(norm) || seen.has(charKey)) continue;
     seen.add(norm);
     seen.add(charKey);
@@ -3796,7 +3961,7 @@ export function buildHierarchicalJournalPromptBlock(
 }
 
 const TRAILING_EPILOGUE_CUTAWAY_START_RE =
-  /^\s*(?:📍\s*)?(?:\[(?:Cắt\s*cảnh|Chuyển\s*cảnh|Tuyến\s*NPC|Góc\s*nhìn|Ngoại\s*cảnh|Vĩ\s*thanh|Bên\s*phía|Trong\s*lúc\s*đó)[^\]]*\]|(?:Cùng\s+lúc\s+đó|Trong\s+lúc\s+đó|Trong\s+khi\s+đó|Ở\s+một\s+nơi\s+khác|Tại\s+một\s+nơi\s+khác|Cách\s+đó\s+(?:rất\s+)?xa|Phía\s+bên\s+kia|Ở\s+phía\s+xa|Nơi\s+xa\s+xôi|Vĩ\s+thanh|Ngoại\s+cảnh|Cắt\s+cảnh|Chuyển\s+cảnh)\b)/iu;
+  /^\s*(?:#{1,6}\s*|[*_>`•\-–—]+\s*)*(?:📍\s*)?(?:\[(?:Cắt\s*cảnh|Chuyển\s*cảnh|Tuyến\s*NPC|Góc\s*nhìn|Ngoại\s*cảnh|Vĩ\s*thanh|Bên\s*phía|Trong\s*lúc\s*đó)[^\]]*\]|(?:Cùng\s+lúc\s+đó|Trong\s+lúc\s+đó|Trong\s+khi\s+đó|Ở\s+một\s+nơi\s+khác|Tại\s+một\s+nơi\s+khác|Cách\s+đó\s+(?:rất\s+)?xa|Phía\s+bên\s+kia|Ở\s+phía\s+xa|Nơi\s+xa\s+xôi|Vĩ\s+thanh|Ngoại\s+cảnh|Cắt\s+cảnh|Chuyển\s+cảnh)\b)/iu;
 
 const SCENE_BREAK_DIVIDER_LINE_RE =
   /^\s*(?:---+|===+|\*\*\*+|───+|━━━+|•\s*•\s*•|\*\s*\*\s*\*)\s*$/;
@@ -3863,10 +4028,10 @@ export function extractMainSceneTextForScratchpad(
     }
   }
 
-  // 2) Check explicit epilogue/cutaway transition paragraph in the last 1–2 paragraphs
+  // 2) Check explicit epilogue/cutaway transition paragraph in the last 1–3 paragraphs
   const paragraphs = splitCleanParagraphs(withoutDash);
   if (!options?.isCutawayNpcScene && paragraphs.length >= 4) {
-    const scanStart = Math.max(2, paragraphs.length - 2);
+    const scanStart = Math.max(2, paragraphs.length - 3);
     for (let i = scanStart; i < paragraphs.length; i += 1) {
       if (TRAILING_EPILOGUE_CUTAWAY_START_RE.test(paragraphs[i])) {
         const headJoined = paragraphs.slice(0, i).join('\n\n');
@@ -3924,39 +4089,49 @@ function matchCandidatesWordBoundary(
     .map((s) => s.name);
 }
 
+const PROPER_NAME_TOKEN_PATTERN = "[\\p{Lu}][\\p{L}'-]{1,18}";
+const PROPER_NAME_PHRASE_PATTERN = `${PROPER_NAME_TOKEN_PATTERN}(?:\\s+(?:[\\p{Lu}]\\.|${PROPER_NAME_TOKEN_PATTERN})){0,2}`;
+
 const SPEAKER_ACTION_VERB_PATTERN =
-  '(?:nói|đáp|hỏi|reo(?:\\s*lên)?|cười|mỉm\\s*cười|khẽ\\s*cười|bật\\s*cười|phì\\s*cười|nhe\\s*răng|nhếch\\s*môi|cười\\s*(?:nhạt|khẽ|lớn|lạnh|tươi|phá|vang|ha\\s*hả|khà\\s*khà)|gọi|quát|bảo|thì\\s*thầm|gầm|hét(?:\\s*lên)?|trả\\s*lời|lên\\s*tiếng|cất\\s*tiếng|gật\\s*đầu|lắc\\s*đầu|nhíu\\s*mày|cau\\s*mày|nhìn|liếc|trừng|bước\\s*(?:tới|vào|ra|lại|lên)|chạy\\s*(?:tới|đến|lại)|nhảy\\s*(?:lên|cẫng|tới)|lao\\s*(?:tới|vào)|quay\\s*(?:lại|đầu|sang|người)|xoay\\s*người|đứng\\s*(?:dậy|cạnh|trước|lên)|ngồi\\s*(?:xuống|cạnh|tựa)|giơ\\s*(?:tay|cao)|vẫy\\s*tay|xua\\s*tay|khoanh\\s*tay|chống\\s*nạnh|vỗ\\s*(?:vai|ngực|tay|đùi)|đập\\s*(?:tay|bàn|hai)|vuốt\\s*(?:râu|tóc|cằm)|ôm|kéo|gảy|cầm|nắm|rút|vung|rót|nâng\\s*(?:ly|cốc|chén)|bưng|đặt|mở\\s*(?:miệng|lời|cửa|sách)|khép|đóng|thở\\s*dài|lạnh\\s*giọng|trầm\\s*giọng|cắt\\s*ngang|lẩm\\s*bẩm|ngẩng\\s*đầu|cúi\\s*(?:đầu|chào)|lên\\s*giọng|nheo\\s*mắt|gằn\\s*giọng|hừ\\s*(?:lạnh|nhẹ)?|nhả\\s*khói|rít|châm|nhấp|uống|ăn|gắp|chỉ\\s*(?:tay|vào|về)|trêu|nhắc|giải\\s*thích|đề\\s*nghị|đồng\\s*ý|phản\\s*đối|cảnh\\s*báo|tuyên\\s*bố|kể)';
+  '(?:nói|đáp|hỏi|reo(?:\\s*lên)?|cười|mỉm\\s*cười|khẽ\\s*cười|bật\\s*cười|phì\\s*cười|nhe\\s*răng|nhếch\\s*môi|cười\\s*(?:nhạt|khẽ|lớn|lạnh|tươi|phá|vang|ha\\s*hả|khà\\s*khà|khúc\\s*khích|rộ)|gọi|quát|bảo|thì\\s*thầm|gầm|hét(?:\\s*lên)?|gào\\s*lên|la\\s*lên|kêu\\s*lên|thốt\\s*(?:lên|ra)|buột\\s*miệng|tiếp\\s*lời|chen\\s*vào|phụ\\s*họa|trả\\s*lời|lên\\s*tiếng|cất\\s*tiếng|gật\\s*đầu|lắc\\s*đầu|nhíu\\s*mày|cau\\s*mày|nhìn|liếc|trừng|mở\\s*to|trợn\\s*mắt|chớp\\s*mắt|đỏ\\s*mặt|tái\\s*mặt|run\\s*rẩy|hoảng\\s*hốt|ngạc\\s*nhiên|sững\\s*sờ|bước\\s*(?:tới|vào|ra|lại|lên)|chạy\\s*(?:tới|đến|lại)|nhảy\\s*(?:lên|cẫng|tới)|lao\\s*(?:tới|vào)|quay\\s*(?:lại|đầu|sang|người)|xoay\\s*người|đứng\\s*(?:dậy|phắt|cạnh|trước|lên)|ngồi\\s*(?:xuống|cạnh|tựa)|bật\\s*dậy|giơ\\s*(?:tay|cao)|vẫy\\s*tay|xua\\s*tay|khoanh\\s*tay|chống\\s*nạnh|vỗ\\s*(?:vai|ngực|tay|đùi)|đập\\s*(?:tay|bàn|hai)|vuốt\\s*(?:râu|tóc|cằm)|xoa\\s*cằm|gãi\\s*đầu|nhún\\s*vai|bĩu\\s*môi|phồng\\s*má|cắn\\s*môi|nghiến\\s*răng|ôm|kéo|gảy|cầm|nắm|rút|vung|rót|nâng\\s*(?:ly|cốc|chén)|bưng|đặt|đưa|trao|chìa|mở\\s*(?:miệng|lời|cửa|sách)|khép|đóng|thở\\s*dài|lạnh\\s*giọng|trầm\\s*giọng|cắt\\s*ngang|lẩm\\s*bẩm|ngẩng\\s*đầu|cúi\\s*(?:đầu|chào)|lên\\s*giọng|nheo\\s*mắt|gằn\\s*giọng|hừ\\s*(?:lạnh|nhẹ)?|nhả\\s*khói|rít|châm|nhấp|uống|ăn|gắp|chỉ\\s*(?:tay|vào|về)|trêu|nhắc|giải\\s*thích|đề\\s*nghị|đồng\\s*ý|phản\\s*đối|cảnh\\s*báo|tuyên\\s*bố|kể|khuyên|ngăn|cản|chặn|đỡ|dìu|vác|bế|cõng|kiểm\\s*tra|quan\\s*sát|đọc|viết|vẽ|đang|vẫn|cũng|liền|vội|vừa|đã|lập\\s*tức)';
 
 const OPTIONAL_VI_ADVERB_BRIDGE =
   '(?:\\s+[\\p{Ll}\'-]{1,12}){0,3}';
 
 const SPEAKER_AFTER_QUOTE_RE = new RegExp(
-  `["”」』»]\\s*(?:—\\s*|-\\s*)?([\\p{Lu}][\\p{L}'-]{1,18}(?:\\s+[\\p{Lu}][\\p{L}'-]{1,18}){0,2})${OPTIONAL_VI_ADVERB_BRIDGE}\\s+${SPEAKER_ACTION_VERB_PATTERN}\\b`,
+  `["”」』»]\\s*(?:—\\s*|-\\s*)?(${PROPER_NAME_PHRASE_PATTERN})${OPTIONAL_VI_ADVERB_BRIDGE}\\s+${SPEAKER_ACTION_VERB_PATTERN}\\b`,
   'gu',
 );
 
 const SPEAKER_BEFORE_VERB_RE = new RegExp(
-  `(?:^|[\\n.!?:;…,–—]\\s+|\\b(?:còn|trong\\s+khi|bên\\s+cạnh|phía\\s+sau|ngay\\s+cạnh|cùng|thấy|nghe)\\s+)([\\p{Lu}][\\p{L}'-]{1,18}(?:\\s+[\\p{Lu}][\\p{L}'-]{1,18}){0,2})${OPTIONAL_VI_ADVERB_BRIDGE}\\s+${SPEAKER_ACTION_VERB_PATTERN}\\b`,
+  `(?:^|[\\n.!?:;…,–—]\\s+|\\b(?:còn|trong\\s+khi|bên\\s+cạnh|phía\\s+sau|ngay\\s+cạnh|cùng|thấy|nghe)\\s+)(${PROPER_NAME_PHRASE_PATTERN})${OPTIONAL_VI_ADVERB_BRIDGE}\\s+${SPEAKER_ACTION_VERB_PATTERN}\\b`,
   'gu',
 );
 
 const SPEAKER_COLON_DIALOGUE_RE = new RegExp(
-  `(?:^|[\\n.!?;…]\\s+)([\\p{Lu}][\\p{L}'-]{1,18}(?:\\s+[\\p{Lu}][\\p{L}'-]{1,18}){0,2})${OPTIONAL_VI_ADVERB_BRIDGE}\\s*[:：]\\s*["“「『]`,
+  `(?:^|[\\n.!?;…]\\s+)(${PROPER_NAME_PHRASE_PATTERN})${OPTIONAL_VI_ADVERB_BRIDGE}\\s*[:：]\\s*["“「『]`,
   'gu',
 );
 
-function detectSpeakerNamesInText(
-  text: string,
-  mcKeys: Set<string>,
-  maxItems: number,
-  trustedNpcPool: string[] = [],
-): string[] {
-  const cleanText = String(text || '');
-  if (!cleanText.trim()) return [];
-  const counts = new Map<string, { display: string; hits: number; firstPos: number }>();
+const MID_SENTENCE_PROPER_NAME_RE = new RegExp(
+  `(?:(?<=[\\p{Ll}0-9]\\s)|(?<=[,;]\\s))(${PROPER_NAME_PHRASE_PATTERN})(?=$|[\\s,.;:!?…—–\\-"”’')\\]»])`,
+  'gu',
+);
 
-  // Map single-word suffix tokens of trusted multi-word NPCs -> canonical full name
-  // (e.g. "robin" -> "Nico Robin") only when unique in trustedNpcPool
+const LEADING_NAME_LIST_ITEM_RE = new RegExp(
+  `(?:^|[\\n.!?:;…—–“"「『«]\\s*)(${PROPER_NAME_PHRASE_PATTERN})(?=,\\s+${PROPER_NAME_TOKEN_PATTERN})`,
+  'gu',
+);
+
+function stripInlineMarkdownForNpcScan(text: string): string {
+  return String(text || '')
+    .replace(/\*\*|__|~~|`/g, '')
+    .replace(/(^|\s)\*([^\s*][^*\n]*?)\*/g, '$1$2');
+}
+
+function buildTrustedSuffixCanonicalMap(
+  trustedNpcPool: string[],
+): Map<string, string> {
   const suffixToCanonical = new Map<string, string>();
   const ambiguousSuffix = new Set<string>();
   for (const known of trustedNpcPool) {
@@ -3964,7 +4139,11 @@ function detectSpeakerNamesInText(
     const kTokens = kn.split(' ').filter(Boolean);
     if (kTokens.length >= 2) {
       const lastTok = kTokens[kTokens.length - 1];
-      if (lastTok.length >= 3 && !NON_NPC_SINGLE_WORDS.has(lastTok)) {
+      if (
+        lastTok.length >= 3 &&
+        !NON_NPC_SINGLE_WORDS.has(lastTok) &&
+        !VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(lastTok)
+      ) {
         if (suffixToCanonical.has(lastTok) && suffixToCanonical.get(lastTok) !== known) {
           ambiguousSuffix.add(lastTok);
         } else {
@@ -3976,17 +4155,38 @@ function detectSpeakerNamesInText(
   for (const amb of ambiguousSuffix) {
     suffixToCanonical.delete(amb);
   }
+  return suffixToCanonical;
+}
+
+function detectSpeakerNamesInText(
+  text: string,
+  mcKeys: Set<string>,
+  maxItems: number,
+  trustedNpcPool: string[] = [],
+): string[] {
+  const cleanText = stripInlineMarkdownForNpcScan(text);
+  if (!cleanText.trim()) return [];
+  const counts = new Map<string, { display: string; hits: number; firstPos: number }>();
+  const suffixToCanonical = buildTrustedSuffixCanonicalMap(trustedNpcPool);
 
   const acceptCandidate = (raw: string, matchIndex: number, weight: number) => {
-    const stripped = raw.trim().replace(NPC_HONORIFIC_TITLE_PREFIX_RE, '').trim();
-    const words = (stripped || raw.trim()).split(/\s+/).filter(Boolean);
-    // Strip leading common Vietnamese sentence-starting filler words (e.g. "Bỗng Luffy" -> "Luffy")
+    const rawTrimmed = raw.trim();
+    if (!rawTrimmed) return;
+    const rawNorm = normalizeMemoryTextKey(rawTrimmed);
+    const rawCharKey = normalizeCharacterKey(rawTrimmed);
+    if (!rawNorm || !rawCharKey) return;
+    if (mcKeys.has(rawNorm) || mcKeys.has(rawCharKey)) return;
+
+    const stripped = rawTrimmed.replace(NPC_HONORIFIC_TITLE_PREFIX_RE, '').trim();
+    const words = (stripped || rawTrimmed).split(/\s+/).filter(Boolean);
+    // Strip leading common Vietnamese sentence-starting filler words / pronouns (e.g. "Bỗng Luffy" -> "Luffy")
     while (words.length > 1) {
       const firstNorm = normalizeMemoryTextKey(words[0]);
       if (
         COMMON_CAPITALIZED_STARTERS.has(firstNorm) ||
         STOP_WORDS.has(firstNorm) ||
-        NON_NPC_SINGLE_WORDS.has(firstNorm)
+        NON_NPC_SINGLE_WORDS.has(firstNorm) ||
+        VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(firstNorm)
       ) {
         words.shift();
       } else {
@@ -4003,10 +4203,14 @@ function detectSpeakerNamesInText(
 
     if (words.length === 1) {
       if (cand.length < 3) return;
+      if (cand.length <= 5 && cand === cand.toUpperCase() && /^[A-Z0-9-]+$/.test(cand)) {
+        return;
+      }
       if (
         COMMON_CAPITALIZED_STARTERS.has(norm) ||
         STOP_WORDS.has(norm) ||
         NON_NPC_SINGLE_WORDS.has(norm) ||
+        VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(norm) ||
         BLOCKED_GARBAGE_KEYWORDS.has(norm)
       ) {
         return;
@@ -4025,7 +4229,8 @@ function detectSpeakerNamesInText(
           (t) =>
             COMMON_CAPITALIZED_STARTERS.has(t) ||
             STOP_WORDS.has(t) ||
-            NON_NPC_SINGLE_WORDS.has(t),
+            NON_NPC_SINGLE_WORDS.has(t) ||
+            VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(t),
         )
       ) {
         return;
@@ -4048,6 +4253,139 @@ function detectSpeakerNamesInText(
   ];
 
   for (const { re, weight } of patterns) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(cleanText)) !== null) {
+      if (m[1]) acceptCandidate(m[1], m.index, weight);
+    }
+  }
+
+  return Array.from(counts.values())
+    .sort((a, b) => b.hits - a.hits || a.firstPos - b.firstPos)
+    .slice(0, maxItems)
+    .map((x) => x.display);
+}
+
+/**
+ * Scans the entire main-scene prose for capitalized proper names (1–3 words) appearing
+ * mid-sentence or inside name lists (e.g. "cả Nami, Chopper và Franky", "nhìn sang Nami"),
+ * strictly excluding MC, Vietnamese pronoun/title stopwords, locations, groups, and common words.
+ */
+function detectMidSentenceProperNamesInText(
+  text: string,
+  mcKeys: Set<string>,
+  maxItems: number,
+  options?: {
+    trustedNpcPool?: string[];
+    locationTexts?: string[];
+  },
+): string[] {
+  const cleanText = stripInlineMarkdownForNpcScan(text);
+  if (!cleanText.trim()) return [];
+  const suffixToCanonical = buildTrustedSuffixCanonicalMap(
+    options?.trustedNpcPool || [],
+  );
+
+  const locationKeySet = new Set<string>();
+  for (const rawLoc of options?.locationTexts || []) {
+    const cleaned = String(rawLoc || '').replace(/\([^)]*\)/g, ' ').trim();
+    if (!cleaned) continue;
+    const fullNorm = normalizeMemoryTextKey(cleaned);
+    if (fullNorm.length >= 2) locationKeySet.add(fullNorm);
+    for (const seg of cleaned.split(/[,;—–\-|/•]+/)) {
+      const segNorm = normalizeMemoryTextKey(seg.trim());
+      if (segNorm.length >= 2) locationKeySet.add(segNorm);
+    }
+  }
+
+  const counts = new Map<string, { display: string; hits: number; firstPos: number }>();
+
+  const acceptCandidate = (raw: string, matchIndex: number, weight: number) => {
+    const rawTrimmed = raw.trim();
+    if (!rawTrimmed) return;
+    const rawNorm = normalizeMemoryTextKey(rawTrimmed);
+    const rawCharKey = normalizeCharacterKey(rawTrimmed);
+    if (!rawNorm || !rawCharKey) return;
+    if (mcKeys.has(rawNorm) || mcKeys.has(rawCharKey)) return;
+    if (locationKeySet.has(rawNorm)) return;
+    if (NON_NPC_GROUP_OR_PLACE_RE.test(rawTrimmed)) return;
+
+    const stripped = rawTrimmed.replace(NPC_HONORIFIC_TITLE_PREFIX_RE, '').trim();
+    const words = (stripped || rawTrimmed).split(/\s+/).filter(Boolean);
+    while (words.length > 1) {
+      const firstNorm = normalizeMemoryTextKey(words[0]);
+      if (
+        COMMON_CAPITALIZED_STARTERS.has(firstNorm) ||
+        STOP_WORDS.has(firstNorm) ||
+        NON_NPC_SINGLE_WORDS.has(firstNorm) ||
+        VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(firstNorm)
+      ) {
+        words.shift();
+      } else {
+        break;
+      }
+    }
+    if (!words.length || words.length > 3) return;
+
+    let cand = words.join(' ');
+    if (NON_NPC_GROUP_OR_PLACE_RE.test(cand)) return;
+    if (words.length >= 2 && NON_NPC_PLACE_OR_THING_SUFFIX_RE.test(cand)) return;
+
+    let norm = normalizeMemoryTextKey(cand);
+    let charKey = normalizeCharacterKey(cand);
+    if (!norm || !charKey) return;
+    if (mcKeys.has(norm) || mcKeys.has(charKey)) return;
+    if (locationKeySet.has(norm)) return;
+
+    if (words.length === 1) {
+      if (cand.length < 3) return;
+      if (cand.length <= 5 && cand === cand.toUpperCase() && /^[A-Z0-9-]+$/.test(cand)) {
+        return;
+      }
+      if (
+        COMMON_CAPITALIZED_STARTERS.has(norm) ||
+        STOP_WORDS.has(norm) ||
+        NON_NPC_SINGLE_WORDS.has(norm) ||
+        VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(norm) ||
+        BLOCKED_GARBAGE_KEYWORDS.has(norm)
+      ) {
+        return;
+      }
+      const canonical = suffixToCanonical.get(norm);
+      if (canonical) {
+        cand = canonical;
+        norm = normalizeMemoryTextKey(cand);
+        charKey = normalizeCharacterKey(cand);
+        if (mcKeys.has(norm) || mcKeys.has(charKey) || locationKeySet.has(norm)) return;
+      }
+    } else {
+      const tokens = norm.split(' ').filter(Boolean);
+      if (
+        tokens.every(
+          (t) =>
+            COMMON_CAPITALIZED_STARTERS.has(t) ||
+            STOP_WORDS.has(t) ||
+            NON_NPC_SINGLE_WORDS.has(t) ||
+            VIETNAMESE_NPC_PRONOUN_TITLE_STOPWORDS.has(t),
+        )
+      ) {
+        return;
+      }
+    }
+
+    const prev = counts.get(norm);
+    if (prev) {
+      prev.hits += weight;
+      if (matchIndex < prev.firstPos) prev.firstPos = matchIndex;
+    } else {
+      counts.set(norm, { display: cand, hits: weight, firstPos: matchIndex });
+    }
+  };
+
+  for (const { re, weight } of [
+    { re: MID_SENTENCE_PROPER_NAME_RE, weight: 2 },
+    { re: LEADING_NAME_LIST_ITEM_RE, weight: 2 },
+  ]) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(cleanText)) !== null) {
@@ -4266,6 +4604,18 @@ export function extractLocalWorkingScratchpad(options: {
     mcKeys,
     WORKING_SCRATCHPAD_MAX_NPCS,
   );
+  const midSentenceNpcsInMainScene = detectMidSentenceProperNamesInText(
+    mainSceneText,
+    mcKeys,
+    WORKING_SCRATCHPAD_MAX_NPCS,
+    {
+      trustedNpcPool,
+      locationTexts: [
+        cleanDefaultLoc,
+        extractLocationFromMvuState(mvuState, assistantText),
+      ].filter(Boolean),
+    },
+  );
   const trustedNpcsInUserAction = cleanUser
     ? matchCandidatesWordBoundary(
         cleanUser,
@@ -4278,6 +4628,7 @@ export function extractLocalWorkingScratchpad(options: {
     [
       ...activeSpeakersInMainScene,
       ...trustedNpcsInMainScene,
+      ...midSentenceNpcsInMainScene,
       ...trustedNpcsInUserAction,
     ],
     {
