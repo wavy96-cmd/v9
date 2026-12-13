@@ -54,6 +54,7 @@ import {
   filterWorldLorebookForGenre,
   matchWorldLorebookEntries,
 } from './lorebook';
+import { buildActiveSillyTavernPromptBlocks } from './sillyTavernPreset';
 import { mergeWithOnePieceBuiltInLorebook } from '../data/onePieceBuiltInLorebook';
 import { mergeWithTuTienBuiltInLorebook } from '../data/tuTienBuiltInLorebook';
 import { mergeWithPokemonBuiltInLorebook } from '../data/pokemonBuiltInLorebook';
@@ -3468,9 +3469,46 @@ export function buildMessagesPayload(
     });
   }
 
+  // Active SillyTavern Chat Completion Preset (TAWA / Kính Giới / ST JSON)
+  const stMacroUserName =
+    (activeComp?.mc?.name || state.player?.name || '').trim() ||
+    'Nhân vật chính';
+  const stMacroWorldName =
+    (activeComp?.name || state.world?.name || '').trim() ||
+    'Thế giới nhập vai';
+  const stMacroCharName = stMacroWorldName || 'Người dẫn chuyện';
+  const stMacroPersona = [
+    state.player?.role || activeComp?.mc?.originRole || '',
+    state.player?.description || activeComp?.mc?.personality || '',
+  ]
+    .filter(Boolean)
+    .join(' — ');
+  const stMacroScenario = (
+    activeComp?.worldSetting ||
+    state.world?.openingScenario ||
+    state.world?.setting ||
+    ''
+  ).trim();
+  const activeStBlocks = buildActiveSillyTavernPromptBlocks(state.tawaPreset, {
+    userName: stMacroUserName,
+    charName: stMacroCharName,
+    worldName: stMacroWorldName,
+    persona: stMacroPersona,
+    scenario: stMacroScenario,
+  });
+  let injectedStPreHistory = false;
+  let injectedStPostHistory = false;
+
   for (const m of state.tawaPreset.modules) {
     if (!m || !m.enabled || isRemovedLegacyPresetModule(m)) continue;
     if (m.content === 'Chat History') {
+      if (activeStBlocks.preHistoryText && !injectedStPreHistory) {
+        msgs.push({
+          role: 'system',
+          content: activeStBlocks.preHistoryText,
+        });
+        injectedStPreHistory = true;
+      }
       // Smart Sliding Window: luôn giữ nguyên văn 5 lượt (trang) gần nhất khi Bộ nhớ dài hạn bật
       // để đảm bảo độ mượt mạch văn và liền mạch lời thoại; các trang cũ hơn nén vào Sổ Nhật Ký 5/25 trang.
       const configuredTurns =
@@ -3593,6 +3631,13 @@ export function buildMessagesPayload(
           content: `[NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel} → ${responseLengthTier.wordRangeLabel})]: Các lượt trợ lý trong lịch sử phía trên chỉ để giữ mạch cốt truyện và tính cách — TUYỆT ĐỐI KHÔNG tự động thu ngắn hay kết cảnh sớm ở mức ~1.500 chữ theo độ dài lượt cũ; hãy triển khai chính văn tự nhiên đạt tầm ${responseLengthTier.wordRangeLabel}${responseLengthTier.tier === 'epic' ? ', đồng thời chủ động chừa đủ token cuối cho HUD, [Thế giới song song], <mvu_state> và <lk_choices> trong cùng 1 lượt' : ''}.`,
         });
       }
+      if (activeStBlocks.postHistoryText && !injectedStPostHistory) {
+        msgs.push({
+          role: 'system',
+          content: activeStBlocks.postHistoryText,
+        });
+        injectedStPostHistory = true;
+      }
     } else if (m.content && m.content.trim()) {
       let rawModuleContent = m.content.trim();
       if (
@@ -3612,6 +3657,16 @@ export function buildMessagesPayload(
         content: sanitizePresetModuleForLengthFreedom(rawModuleContent),
       });
     }
+  }
+
+  // Fallback safeguard if Chat History module was disabled or removed
+  if (activeStBlocks.preHistoryText && !injectedStPreHistory) {
+    msgs.push({ role: 'system', content: activeStBlocks.preHistoryText });
+    injectedStPreHistory = true;
+  }
+  if (activeStBlocks.postHistoryText && !injectedStPostHistory) {
+    msgs.push({ role: 'system', content: activeStBlocks.postHistoryText });
+    injectedStPostHistory = true;
   }
 
   // Fallback safeguard: if an un-normalized legacy preset lacks built-in core narrative modules entirely,

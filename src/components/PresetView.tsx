@@ -6,18 +6,26 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  FileJson,
   FolderDown,
   FolderUp,
+  Layers,
   PackageCheck,
+  Pencil,
   Plus,
+  Power,
   RotateCcw,
   Save,
+  Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
 import type {
   PresetGroupId,
   PresetModule,
+  SillyTavernPresetPack,
+  SillyTavernPromptRole,
   StoryImageConfig,
   TawaPreset,
 } from '../types/ark';
@@ -27,6 +35,15 @@ import {
   mergeImportedPresetBundle,
   parseUserPresetImportBundle,
 } from '../utils/embeddedPresets';
+import {
+  countActiveSillyTavernPrompts,
+  countContentSillyTavernPrompts,
+  estimateActivePackTokens,
+  estimateTextTokens,
+  exportSillyTavernPresetPackToJson,
+  getActiveSillyTavernPreset,
+  parseSillyTavernPresetJson,
+} from '../utils/sillyTavernPreset';
 import {
   AGE_ANCHOR_PRESETS,
   createBaseBuiltinModules,
@@ -59,6 +76,8 @@ interface PresetViewProps {
       exclusiveStyleMode?: boolean;
       deletedEmbeddedIds?: string[];
       prefillEnabled?: boolean;
+      sillyTavernPresets?: SillyTavernPresetPack[];
+      activeSillyTavernPresetId?: string | null;
     },
   ) => void;
   onResetDefault: () => void;
@@ -482,6 +501,38 @@ export function PresetView({
   const [pasteImportText, setPasteImportText] = useState('');
   const presetFileInputRef = useRef<HTMLInputElement>(null);
 
+  // SillyTavern Chat Completion Preset Packs State
+  const [stPacks, setStPacks] = useState<SillyTavernPresetPack[]>(
+    Array.isArray(tawaPreset?.sillyTavernPresets)
+      ? tawaPreset.sillyTavernPresets
+      : [],
+  );
+  const [activeStPackId, setActiveStPackId] = useState<string | null>(
+    tawaPreset?.activeSillyTavernPresetId ?? null,
+  );
+  const [expandedStPackId, setExpandedStPackId] = useState<string | null>(
+    tawaPreset?.activeSillyTavernPresetId ?? null,
+  );
+  const [stSearchQuery, setStSearchQuery] = useState('');
+  const [stFilterMode, setStFilterMode] = useState<
+    'all' | 'enabled' | 'disabled' | 'long'
+  >('all');
+  const [expandedStPromptKey, setExpandedStPromptKey] = useState<string | null>(
+    null,
+  );
+  const [stPromptDraft, setStPromptDraft] = useState<{
+    name: string;
+    role: SillyTavernPromptRole;
+    content: string;
+  } | null>(null);
+  const [renamingStPackId, setRenamingStPackId] = useState<string | null>(null);
+  const [renamingStPackName, setRenamingStPackName] = useState('');
+  const [confirmDeleteStPackId, setConfirmDeleteStPackId] = useState<
+    string | null
+  >(null);
+  const [stPasteOpen, setStPasteOpen] = useState(false);
+  const [stPasteText, setStPasteText] = useState('');
+
   // Create New Preset Modal State
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [draftName, setDraftName] = useState('');
@@ -520,7 +571,22 @@ export function PresetView({
     setModules(Array.isArray(tawaPreset?.modules) ? tawaPreset.modules : []);
     setPrefill(tawaPreset?.prefill || '');
     setExclusiveStyleMode(tawaPreset?.exclusiveStyleMode ?? true);
+    setStPacks(
+      Array.isArray(tawaPreset?.sillyTavernPresets)
+        ? tawaPreset.sillyTavernPresets
+        : [],
+    );
+    setActiveStPackId(tawaPreset?.activeSillyTavernPresetId ?? null);
   }, [tawaPreset]);
+
+  const activeStSummary = useMemo(
+    () =>
+      getActiveSillyTavernPreset({
+        sillyTavernPresets: stPacks,
+        activeSillyTavernPresetId: activeStPackId,
+      }),
+    [stPacks, activeStPackId],
+  );
 
   useEffect(
     () => () => {
@@ -880,7 +946,222 @@ export function PresetView({
     );
   };
 
-  const applyImportedPresetJsonText = (rawText: string) => {
+  const persistStPacks = (
+    nextPacks: SillyTavernPresetPack[],
+    nextActiveId: string | null,
+    options?: { silent?: boolean; message?: string },
+  ) => {
+    setStPacks(nextPacks);
+    setActiveStPackId(nextActiveId);
+    onSavePreset(modules, prefill, {
+      exclusiveStyleMode,
+      sillyTavernPresets: nextPacks,
+      activeSillyTavernPresetId: nextActiveId,
+      silent: options?.silent,
+      message: options?.message,
+    });
+  };
+
+  const handleToggleActivateStPack = (packId: string) => {
+    const target = stPacks.find((p) => p.id === packId);
+    if (!target) return;
+    const isCurrentlyActive = activeStPackId === packId;
+    const nextActiveId = isCurrentlyActive ? null : packId;
+    const activeItems = countActiveSillyTavernPrompts(target);
+    persistStPacks(stPacks, nextActiveId, {
+      message: isCurrentlyActive
+        ? `Đã tắt Preset SillyTavern "${target.name}". Quay về chuỗi Ark Lite mặc định.`
+        : `Đã kích hoạt Preset "${target.name}" (${activeItems} mục đang bật).`,
+    });
+  };
+
+  const handleToggleStPromptEnabled = (packId: string, identifier: string) => {
+    const nextPacks = stPacks.map((pack) => {
+      if (pack.id !== packId) return pack;
+      return {
+        ...pack,
+        prompts: pack.prompts.map((item) =>
+          item.identifier === identifier && !item.isMarker
+            ? { ...item, enabled: !item.enabled }
+            : item,
+        ),
+      };
+    });
+    persistStPacks(nextPacks, activeStPackId, { silent: true });
+  };
+
+  const handleBulkToggleStPrompts = (
+    packId: string,
+    mode: 'enable_all' | 'disable_all' | 'disable_long',
+  ) => {
+    const target = stPacks.find((p) => p.id === packId);
+    if (!target) return;
+    let affected = 0;
+    const nextPacks = stPacks.map((pack) => {
+      if (pack.id !== packId) return pack;
+      return {
+        ...pack,
+        prompts: pack.prompts.map((item) => {
+          if (item.isMarker || !item.content.trim()) return item;
+          if (mode === 'enable_all') {
+            if (!item.enabled) affected += 1;
+            return { ...item, enabled: true };
+          }
+          if (mode === 'disable_all') {
+            if (item.enabled) affected += 1;
+            return { ...item, enabled: false };
+          }
+          if (item.enabled && item.content.trim().length > 1500) {
+            affected += 1;
+            return { ...item, enabled: false };
+          }
+          return item;
+        }),
+      };
+    });
+    const label =
+      mode === 'enable_all'
+        ? `Đã bật toàn bộ mục nội dung trong "${target.name}".`
+        : mode === 'disable_all'
+          ? `Đã tắt toàn bộ mục trong "${target.name}".`
+          : affected > 0
+            ? `Đã tắt ${affected} mục dài (>1.500 ký tự) trong "${target.name}" để tiết kiệm token.`
+            : `Không có mục nào đang bật vượt 1.500 ký tự trong "${target.name}".`;
+    persistStPacks(nextPacks, activeStPackId, { message: label });
+  };
+
+  const handleOpenStPromptEditor = (
+    packId: string,
+    identifier: string,
+    item: { name: string; role: SillyTavernPromptRole; content: string },
+  ) => {
+    const key = `${packId}::${identifier}`;
+    if (expandedStPromptKey === key) {
+      setExpandedStPromptKey(null);
+      setStPromptDraft(null);
+      return;
+    }
+    setExpandedStPromptKey(key);
+    setStPromptDraft({
+      name: item.name,
+      role: item.role,
+      content: item.content,
+    });
+  };
+
+  const handleSaveStPromptDraft = (packId: string, identifier: string) => {
+    if (!stPromptDraft) return;
+    const cleanName = stPromptDraft.name.trim() || 'Mục Prompt';
+    const nextPacks = stPacks.map((pack) => {
+      if (pack.id !== packId) return pack;
+      return {
+        ...pack,
+        prompts: pack.prompts.map((item) =>
+          item.identifier === identifier
+            ? {
+                ...item,
+                name: cleanName.slice(0, 140),
+                role: stPromptDraft.role,
+                content: stPromptDraft.content,
+              }
+            : item,
+        ),
+      };
+    });
+    persistStPacks(nextPacks, activeStPackId, {
+      message: `Đã lưu thay đổi mục "${cleanName}".`,
+    });
+    setExpandedStPromptKey(null);
+    setStPromptDraft(null);
+  };
+
+  const handleSaveStPackRename = (packId: string) => {
+    const trimmed = renamingStPackName.trim();
+    if (!trimmed) {
+      setRenamingStPackId(null);
+      return;
+    }
+    const nextPacks = stPacks.map((pack) =>
+      pack.id === packId ? { ...pack, name: trimmed.slice(0, 96) } : pack,
+    );
+    persistStPacks(nextPacks, activeStPackId, {
+      message: `Đã đổi tên Preset thành "${trimmed.slice(0, 96)}".`,
+    });
+    setRenamingStPackId(null);
+    setRenamingStPackName('');
+  };
+
+  const handleDeleteStPack = (packId: string) => {
+    const target = stPacks.find((p) => p.id === packId);
+    const nextPacks = stPacks.filter((p) => p.id !== packId);
+    const nextActiveId = activeStPackId === packId ? null : activeStPackId;
+    if (expandedStPackId === packId) {
+      setExpandedStPackId(null);
+    }
+    setConfirmDeleteStPackId(null);
+    persistStPacks(nextPacks, nextActiveId, {
+      message: `Đã xóa Preset SillyTavern "${target?.name || 'Preset'}".`,
+    });
+  };
+
+  const handleExportStPackJson = (pack: SillyTavernPresetPack) => {
+    const jsonText = exportSillyTavernPresetPackToJson(pack);
+    const blob = new Blob([jsonText], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName =
+      pack.name
+        .replace(/[^a-zA-Z0-9\u00C0-\u1EF9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 48) || 'SillyTavern_Preset';
+    a.href = url;
+    a.download = `${safeName}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    onNotify?.(`Đã xuất tệp Preset SillyTavern "${pack.name}".`);
+  };
+
+  const applyImportedPresetJsonText = (rawText: string, fileName?: string) => {
+    // 1. Tự động nhận diện SillyTavern Chat Completion Preset JSON (TAWA / Kính Giới / ST)
+    const stParsed = parseSillyTavernPresetJson(rawText, fileName);
+    if (stParsed.ok) {
+      const incomingPack = stParsed.pack;
+      const existingSameIdx = stPacks.findIndex(
+        (p) =>
+          p.name.trim().toLowerCase() === incomingPack.name.trim().toLowerCase(),
+      );
+      let nextPacks: SillyTavernPresetPack[];
+      let finalPackId = incomingPack.id;
+      if (existingSameIdx >= 0) {
+        const preservedId = stPacks[existingSameIdx].id;
+        finalPackId = preservedId;
+        const replacedPack: SillyTavernPresetPack = {
+          ...incomingPack,
+          id: preservedId,
+        };
+        nextPacks = stPacks.map((p, i) =>
+          i === existingSameIdx ? replacedPack : p,
+        );
+      } else {
+        nextPacks = [incomingPack, ...stPacks];
+      }
+
+      const activeCount = countActiveSillyTavernPrompts(incomingPack);
+      const totalCount = countContentSillyTavernPrompts(incomingPack);
+      setExpandedStPackId(finalPackId);
+      setStSearchQuery('');
+      setStFilterMode('all');
+      persistStPacks(nextPacks, finalPackId, {
+        message: `Đã nạp & kích hoạt Preset SillyTavern "${incomingPack.name}" (${activeCount}/${totalCount} mục đang bật).`,
+      });
+      return true;
+    }
+
+    // 2. Fallback: Gói Preset JSON riêng của Ark Lite hoặc file Backup Ark
     const parsed = parseUserPresetImportBundle(
       rawText,
       baseBuiltinModules,
@@ -965,7 +1246,7 @@ export function PresetView({
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
-      applyImportedPresetJsonText(text);
+      applyImportedPresetJsonText(text, file.name);
     };
     reader.onerror = () => {
       onNotify?.('Không thể đọc tệp JSON đã chọn.', 'err');
@@ -984,6 +1265,15 @@ export function PresetView({
 
   return (
     <section className="space-y-4">
+      {/* Shared Hidden File Input (hỗ trợ cả SillyTavern Preset JSON và Ark Lite Preset JSON) */}
+      <input
+        ref={presetFileInputRef}
+        type="file"
+        accept="application/json,.json"
+        onChange={handleImportPresetFile}
+        className="hidden"
+      />
+
       {/* Header & Category Filter Bar */}
       <div className="ark-panel-surface rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -997,13 +1287,28 @@ export function PresetView({
                 <strong className="font-semibold text-slate-200">
                   {enabledCount}/{modules.length}
                 </strong>{' '}
-                mô-đun
+                mô-đun Ark
               </span>
-              <span aria-hidden="true">·</span>
-              <span>Bật/tắt áp dụng &amp; tự lưu ngay cho Proxy</span>
+              {activeStSummary.pack && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-emerald-300">
+                    Preset: {activeStSummary.pack.name} ·{' '}
+                    {activeStSummary.activeCount} mục đang bật
+                  </span>
+                </>
+              )}
             </p>
           </div>
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center shrink-0">
+            <button
+              type="button"
+              onClick={() => presetFileInputRef.current?.click()}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-emerald-500/18 px-3 text-xs font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/38 transition-all hover:bg-emerald-500/26 active:scale-[0.985] whitespace-nowrap shrink-0"
+            >
+              <FolderUp className="h-3.5 w-3.5 shrink-0" />
+              <span>Import tệp JSON</span>
+            </button>
             <button
               type="button"
               onClick={() => openCreateModal()}
@@ -1043,7 +1348,7 @@ export function PresetView({
               onClick={() =>
                 onSavePreset(modules, prefill, { exclusiveStyleMode })
               }
-              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-all active:scale-[0.985] whitespace-nowrap shrink-0 ${
+              className={`col-span-2 sm:col-span-1 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-all active:scale-[0.985] whitespace-nowrap shrink-0 ${
                 hasUnsavedEdits
                   ? 'ark-btn-azure text-white'
                   : 'bg-white/[0.08] text-slate-100 ring-1 ring-inset ring-white/[0.1] hover:bg-white/[0.13]'
@@ -1151,13 +1456,6 @@ export function PresetView({
               >
                 <span>{pasteImportOpen ? 'Ẩn ô dán JSON' : 'Dán JSON nạp nhanh'}</span>
               </button>
-              <input
-                ref={presetFileInputRef}
-                type="file"
-                accept="application/json,.json"
-                onChange={handleImportPresetFile}
-                className="hidden"
-              />
             </div>
 
             {copiedBundleJson && (
@@ -1267,6 +1565,688 @@ export function PresetView({
               </button>
             );
           })}
+        </div>
+      </div>
+
+      {/* SillyTavern Chat Completion Preset Manager (TAWA / Kính Giới / ST JSON) */}
+      <div className="rounded-2xl bg-[#131d2f]/90 ring-1 ring-emerald-400/20 shadow-[0_10px_28px_-18px_rgba(2,8,23,0.75)] overflow-hidden">
+        <div className="p-4 sm:p-5 space-y-3.5">
+          {/* Section Header + Status Badge */}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/16 text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
+                  <FileJson className="h-3.5 w-3.5" />
+                </span>
+                <h3 className="text-sm font-bold tracking-tight text-slate-50">
+                  Preset SillyTavern (TAWA · Kính Giới · JSON)
+                </h3>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-400">
+                Nạp trực tiếp file Chat Completion Preset (.json) của SillyTavern. Tự động giữ đúng thứ tự <code className="text-slate-300">prompt_order</code>, thay thế <code className="text-emerald-300/90">{'{{user}}'}</code> / <code className="text-emerald-300/90">{'{{char}}'}</code> và không xung đột với Lorebook hay bảng trạng thái MVU.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => presetFileInputRef.current?.click()}
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-emerald-500/20 px-3 text-xs font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/40 transition-colors hover:bg-emerald-500/28 active:scale-[0.985] whitespace-nowrap"
+              >
+                <FolderUp className="h-3.5 w-3.5 shrink-0" />
+                <span>Import tệp JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStPasteOpen((v) => !v)}
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-white/[0.055] px-3 text-xs font-medium text-slate-200 ring-1 ring-inset ring-white/[0.09] transition-colors hover:bg-white/[0.11] whitespace-nowrap"
+              >
+                <span>{stPasteOpen ? 'Ẩn ô dán' : 'Dán JSON'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Active Preset Status Bar */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs ring-1 ring-inset ${
+              activeStSummary.pack
+                ? 'bg-emerald-500/12 text-emerald-100 ring-emerald-400/35'
+                : 'bg-white/[0.03] text-slate-300 ring-white/[0.07]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <Layers
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  activeStSummary.pack ? 'text-emerald-300' : 'text-slate-400'
+                }`}
+              />
+              {activeStSummary.pack ? (
+                <span className="font-semibold text-emerald-100 break-words">
+                  Preset: {activeStSummary.pack.name} ·{' '}
+                  <span className="tabular-nums text-emerald-300">
+                    {activeStSummary.activeCount} mục đang bật
+                  </span>{' '}
+                  <span className="font-normal text-emerald-200/80 tabular-nums">
+                    (~{estimateActivePackTokens(activeStSummary.pack).toLocaleString('vi-VN')} token)
+                  </span>
+                </span>
+              ) : (
+                <span className="text-slate-400">
+                  {stPacks.length > 0
+                    ? `Đã nạp ${stPacks.length} bộ Preset SillyTavern (chưa bật bộ nào · đang chạy chuỗi Ark Lite mặc định).`
+                    : 'Chưa nạp tệp Preset SillyTavern nào · Đang dùng chuỗi Ark Lite mặc định.'}
+                </span>
+              )}
+            </div>
+            {activeStSummary.pack && (
+              <button
+                type="button"
+                onClick={() => handleToggleActivateStPack(activeStSummary.pack!.id)}
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-white/[0.08] px-2.5 text-[11px] font-semibold text-slate-200 hover:bg-rose-500/25 hover:text-rose-100 transition-colors whitespace-nowrap"
+              >
+                <Power className="h-3 w-3 shrink-0" />
+                <span>Tắt Preset này</span>
+              </button>
+            )}
+          </div>
+
+          {/* Quick Paste SillyTavern JSON */}
+          {stPasteOpen && (
+            <div className="space-y-2 rounded-xl bg-[#0a1220]/90 p-3 ring-1 ring-white/[0.08]">
+              <textarea
+                value={stPasteText}
+                onChange={(e) => setStPasteText(e.target.value)}
+                placeholder="Dán trực tiếp nội dung file Preset JSON của SillyTavern (TAWA / Kính Giới / Chat Completion Preset) vào đây..."
+                rows={4}
+                className="w-full rounded-xl bg-[#070d18] p-2.5 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-white/[0.1] focus:outline-none focus:ring-emerald-400/45"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStPasteText('');
+                    setStPasteOpen(false);
+                  }}
+                  className="min-h-[34px] rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.1]"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!stPasteText.trim()) {
+                      onNotify?.('Hãy dán nội dung JSON trước khi nạp.', 'err');
+                      return;
+                    }
+                    if (applyImportedPresetJsonText(stPasteText)) {
+                      setStPasteText('');
+                      setStPasteOpen(false);
+                    }
+                  }}
+                  className="min-h-[34px] rounded-lg bg-emerald-500/25 px-3.5 text-xs font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-500/35"
+                >
+                  Phân tích &amp; Nạp Preset
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Imported SillyTavern Preset Packs List */}
+          {stPacks.length > 0 && (
+            <div className="space-y-2.5">
+              {stPacks.map((pack) => {
+                const isPackActive = activeStPackId === pack.id;
+                const isPackExpanded = expandedStPackId === pack.id;
+                const packActiveCount = countActiveSillyTavernPrompts(pack);
+                const packTotalCount = countContentSillyTavernPrompts(pack);
+                const packTokens = estimateActivePackTokens(pack);
+                const isRenaming = renamingStPackId === pack.id;
+                const isConfirmDelete = confirmDeleteStPackId === pack.id;
+
+                const normalizedQuery = stSearchQuery.trim().toLowerCase();
+                const visibleItems = isPackExpanded
+                  ? pack.prompts
+                      .map((item, idx) => ({ item, idx }))
+                      .filter(({ item }) => {
+                        if (stFilterMode === 'enabled') {
+                          if (!item.enabled || item.isMarker) return false;
+                        } else if (stFilterMode === 'disabled') {
+                          if (item.enabled || item.isMarker || !item.content.trim()) {
+                            return false;
+                          }
+                        } else if (stFilterMode === 'long') {
+                          if (item.isMarker || item.content.trim().length <= 1000) {
+                            return false;
+                          }
+                        }
+                        if (!normalizedQuery) return true;
+                        return (
+                          item.name.toLowerCase().includes(normalizedQuery) ||
+                          item.identifier.toLowerCase().includes(normalizedQuery) ||
+                          item.content.toLowerCase().includes(normalizedQuery)
+                        );
+                      })
+                  : [];
+
+                return (
+                  <div
+                    key={pack.id}
+                    className={`rounded-xl ring-1 transition-colors overflow-hidden ${
+                      isPackActive
+                        ? 'bg-[#102234]/85 ring-emerald-400/40'
+                        : 'bg-[#0e1727]/80 ring-white/[0.08]'
+                    }`}
+                  >
+                    {/* Pack Summary Row */}
+                    <div className="p-3 sm:p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          {isRenaming ? (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={renamingStPackName}
+                                onChange={(e) => setRenamingStPackName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleSaveStPackRename(pack.id);
+                                  if (e.key === 'Escape') setRenamingStPackId(null);
+                                }}
+                                autoFocus
+                                className="min-h-[34px] w-full max-w-xs rounded-lg bg-[#09101d] px-2.5 text-xs text-slate-100 ring-1 ring-emerald-400/50 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSaveStPackRename(pack.id)}
+                                className="min-h-[34px] rounded-lg bg-emerald-500/25 px-2.5 text-xs font-semibold text-emerald-100"
+                              >
+                                Lưu
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRenamingStPackId(null)}
+                                className="min-h-[34px] rounded-lg bg-white/[0.06] px-2 text-xs text-slate-300"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs sm:text-sm font-bold text-slate-100 break-words">
+                                {pack.name}
+                              </span>
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                                  isPackActive
+                                    ? 'bg-emerald-500/20 text-emerald-200'
+                                    : 'bg-white/[0.06] text-slate-300'
+                                }`}
+                              >
+                                {packActiveCount}/{packTotalCount} bật
+                              </span>
+                              <span className="text-[11px] text-slate-400 tabular-nums">
+                                ~{packTokens.toLocaleString('vi-VN')} tok
+                              </span>
+                            </div>
+                          )}
+                          {pack.sourceFileName && !isRenaming && (
+                            <p className="mt-0.5 text-[11px] text-slate-500 truncate">
+                              Tệp: {pack.sourceFileName}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Pack Action Controls */}
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleActivateStPack(pack.id)}
+                            className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all active:scale-[0.98] whitespace-nowrap ${
+                              isPackActive
+                                ? 'bg-emerald-500/28 text-emerald-100 ring-1 ring-inset ring-emerald-400/50 hover:bg-emerald-500/35'
+                                : 'bg-white/[0.07] text-slate-200 ring-1 ring-inset ring-white/[0.1] hover:bg-emerald-500/20 hover:text-emerald-100'
+                            }`}
+                          >
+                            <Power className="h-3.5 w-3.5 shrink-0" />
+                            <span>{isPackActive ? 'Đang kích hoạt' : 'Kích hoạt'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExpandedStPackId(isPackExpanded ? null : pack.id);
+                              setExpandedStPromptKey(null);
+                              setStPromptDraft(null);
+                              setStSearchQuery('');
+                              setStFilterMode('all');
+                            }}
+                            aria-expanded={isPackExpanded}
+                            className={`inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                              isPackExpanded
+                                ? 'bg-sky-500/22 text-sky-100 ring-1 ring-inset ring-sky-400/40'
+                                : 'bg-white/[0.05] text-slate-300 ring-1 ring-inset ring-white/[0.08] hover:bg-white/[0.1]'
+                            }`}
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                            <span>Chi tiết</span>
+                            {isPackExpanded ? (
+                              <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            title="Đổi tên bộ Preset"
+                            onClick={() => {
+                              setRenamingStPackId(pack.id);
+                              setRenamingStPackName(pack.name);
+                              setConfirmDeleteStPackId(null);
+                            }}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.04] text-slate-300 ring-1 ring-inset ring-white/[0.08] hover:bg-white/[0.1] hover:text-white"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            title="Xuất tệp SillyTavern JSON"
+                            onClick={() => handleExportStPackJson(pack)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.04] text-slate-300 ring-1 ring-inset ring-white/[0.08] hover:bg-white/[0.1] hover:text-white"
+                          >
+                            <FolderDown className="h-3.5 w-3.5" />
+                          </button>
+
+                          {isConfirmDelete ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteStPack(pack.id)}
+                                className="min-h-[36px] rounded-lg bg-rose-500/28 px-2.5 text-xs font-semibold text-rose-100 ring-1 ring-inset ring-rose-400/45"
+                              >
+                                Xác nhận xóa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteStPackId(null)}
+                                className="min-h-[36px] rounded-lg bg-white/[0.06] px-2 text-xs text-slate-300"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              title="Xóa bộ Preset này"
+                              onClick={() => setConfirmDeleteStPackId(pack.id)}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.04] text-slate-400 ring-1 ring-inset ring-white/[0.08] hover:bg-rose-500/20 hover:text-rose-200"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Expanded Per-Item Prompt Toggle & Editor */}
+                    {isPackExpanded && (
+                      <div className="border-t border-white/[0.08] bg-[#0a1220]/75 p-3 sm:p-4 space-y-3">
+                        {/* Search + Filter + Quick Token Savers */}
+                        <div className="space-y-2">
+                          <div className="relative">
+                            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                            <input
+                              type="text"
+                              value={stSearchQuery}
+                              onChange={(e) => setStSearchQuery(e.target.value)}
+                              placeholder="Tìm mục prompt theo tên, identifier hoặc nội dung..."
+                              className="min-h-[38px] w-full rounded-xl bg-[#0d1729] pl-8 pr-8 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-white/[0.09] focus:outline-none focus:ring-sky-400/45"
+                            />
+                            {stSearchQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setStSearchQuery('')}
+                                aria-label="Xóa từ khóa tìm kiếm"
+                                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-200"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {(
+                                [
+                                  { id: 'all', label: `Tất cả (${pack.prompts.length})` },
+                                  { id: 'enabled', label: `Đang bật (${packActiveCount})` },
+                                  {
+                                    id: 'disabled',
+                                    label: `Đang tắt (${Math.max(0, packTotalCount - packActiveCount)})`,
+                                  },
+                                  { id: 'long', label: 'Dài >1k ký tự' },
+                                ] as const
+                              ).map((f) => (
+                                <button
+                                  key={f.id}
+                                  type="button"
+                                  onClick={() => setStFilterMode(f.id)}
+                                  className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold transition-colors tabular-nums ${
+                                    stFilterMode === f.id
+                                      ? 'bg-sky-500/22 text-sky-100 ring-1 ring-inset ring-sky-400/40'
+                                      : 'bg-white/[0.045] text-slate-400 hover:bg-white/[0.09] hover:text-slate-200'
+                                  }`}
+                                >
+                                  {f.label}
+                                </button>
+                              ))}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleBulkToggleStPrompts(pack.id, 'disable_long')
+                                }
+                                className="min-h-[32px] rounded-lg bg-amber-500/14 px-2.5 text-[11px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/30 hover:bg-amber-500/22"
+                              >
+                                Tắt mục dài (&gt;1.5k)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleBulkToggleStPrompts(pack.id, 'enable_all')
+                                }
+                                className="min-h-[32px] rounded-lg bg-white/[0.05] px-2.5 text-[11px] font-medium text-slate-300 hover:bg-white/[0.1]"
+                              >
+                                Bật hết
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleBulkToggleStPrompts(pack.id, 'disable_all')
+                                }
+                                className="min-h-[32px] rounded-lg bg-white/[0.05] px-2.5 text-[11px] font-medium text-slate-300 hover:bg-white/[0.1]"
+                              >
+                                Tắt hết
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Prompt Items List */}
+                        {visibleItems.length === 0 ? (
+                          <p className="py-4 text-center text-xs text-slate-500">
+                            Không có mục prompt nào khớp bộ lọc hiện tại.
+                          </p>
+                        ) : (
+                          <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-0.5">
+                            {visibleItems.map(({ item, idx }) => {
+                              const promptKey = `${pack.id}::${item.identifier}`;
+                              const isPromptExpanded =
+                                expandedStPromptKey === promptKey;
+                              const isEmptyMarker =
+                                Boolean(item.isMarker) && !item.content.trim();
+                              const itemLen = item.content.trim().length;
+                              const itemTokens = estimateTextTokens(item.content);
+
+                              if (isEmptyMarker) {
+                                return (
+                                  <div
+                                    key={promptKey}
+                                    className="flex items-center gap-2 rounded-lg bg-white/[0.025] px-3 py-1.5 text-[11px] text-slate-500"
+                                  >
+                                    <span className="font-mono text-[10px] text-slate-600 tabular-nums">
+                                      #{idx + 1}
+                                    </span>
+                                    <span className="truncate font-medium text-slate-400">
+                                      — {item.name} —
+                                    </span>
+                                  </div>
+                                );
+                              }
+
+                              const roleBadgeClass =
+                                item.role === 'user'
+                                  ? 'bg-sky-500/18 text-sky-200 ring-sky-400/30'
+                                  : item.role === 'assistant'
+                                    ? 'bg-amber-500/18 text-amber-200 ring-amber-400/30'
+                                    : 'bg-slate-500/20 text-slate-300 ring-white/10';
+                              const roleShort =
+                                item.role === 'user'
+                                  ? 'USER'
+                                  : item.role === 'assistant'
+                                    ? 'AST'
+                                    : 'SYS';
+
+                              return (
+                                <div
+                                  key={promptKey}
+                                  className={`rounded-xl ring-1 transition-colors ${
+                                    item.enabled
+                                      ? 'bg-[#121e32]/90 ring-white/[0.1]'
+                                      : 'bg-[#0b1322]/70 ring-white/[0.05] opacity-75'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 px-3 py-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleOpenStPromptEditor(
+                                          pack.id,
+                                          item.identifier,
+                                          item,
+                                        )
+                                      }
+                                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                    >
+                                      <span className="w-6 shrink-0 font-mono text-[10px] text-slate-500 tabular-nums">
+                                        #{idx + 1}
+                                      </span>
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span
+                                            className={`truncate text-xs font-semibold ${
+                                              item.enabled
+                                                ? 'text-slate-100'
+                                                : 'text-slate-400'
+                                            }`}
+                                          >
+                                            {item.name}
+                                          </span>
+                                          <span
+                                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide ring-1 ring-inset ${roleBadgeClass}`}
+                                          >
+                                            {roleShort}
+                                          </span>
+                                          <span
+                                            className={`text-[10px] tabular-nums ${
+                                              itemLen > 1500
+                                                ? 'font-semibold text-amber-300'
+                                                : 'text-slate-500'
+                                            }`}
+                                          >
+                                            ~{itemTokens.toLocaleString('vi-VN')} tok
+                                          </span>
+                                        </div>
+                                        {!isPromptExpanded && item.content.trim() && (
+                                          <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                            {item.content
+                                              .replace(/\s+/g, ' ')
+                                              .trim()
+                                              .slice(0, 96)}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </button>
+
+                                    {/* Per-item Enable/Disable Switch */}
+                                    <button
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={item.enabled}
+                                      aria-label={`${item.enabled ? 'Tắt' : 'Bật'} mục ${item.name}`}
+                                      onClick={() =>
+                                        handleToggleStPromptEnabled(
+                                          pack.id,
+                                          item.identifier,
+                                        )
+                                      }
+                                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                                        item.enabled
+                                          ? 'bg-emerald-500/80'
+                                          : 'bg-slate-700/90'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                          item.enabled
+                                            ? 'translate-x-6'
+                                            : 'translate-x-1'
+                                        }`}
+                                      />
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleOpenStPromptEditor(
+                                          pack.id,
+                                          item.identifier,
+                                          item,
+                                        )
+                                      }
+                                      aria-label={`Xem hoặc sửa nội dung ${item.name}`}
+                                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/[0.07] hover:text-slate-100"
+                                    >
+                                      {isPromptExpanded ? (
+                                        <ChevronUp className="h-4 w-4" />
+                                      ) : (
+                                        <ChevronDown className="h-4 w-4" />
+                                      )}
+                                    </button>
+                                  </div>
+
+                                  {/* Inline Content Viewer / Editor */}
+                                  {isPromptExpanded && stPromptDraft && (
+                                    <div className="border-t border-white/[0.07] bg-[#08101d]/90 p-3 space-y-2.5">
+                                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_140px]">
+                                        <div>
+                                          <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                                            Tên mục
+                                          </label>
+                                          <input
+                                            type="text"
+                                            value={stPromptDraft.name}
+                                            onChange={(e) =>
+                                              setStPromptDraft((prev) =>
+                                                prev
+                                                  ? { ...prev, name: e.target.value }
+                                                  : prev,
+                                              )
+                                            }
+                                            className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 text-xs text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                                          />
+                                        </div>
+                                        <div>
+                                          <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                                            Vai trò (Role)
+                                          </label>
+                                          <select
+                                            value={stPromptDraft.role}
+                                            onChange={(e) =>
+                                              setStPromptDraft((prev) =>
+                                                prev
+                                                  ? {
+                                                      ...prev,
+                                                      role: e.target
+                                                        .value as SillyTavernPromptRole,
+                                                    }
+                                                  : prev,
+                                              )
+                                            }
+                                            className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 text-xs text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                                          >
+                                            <option value="system">system</option>
+                                            <option value="user">user</option>
+                                            <option value="assistant">assistant</option>
+                                          </select>
+                                        </div>
+                                      </div>
+
+                                      <div>
+                                        <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                                          <span>
+                                            Nội dung Prompt (tự thay{' '}
+                                            <code className="text-emerald-300">{'{{user}}'}</code>{' '}
+                                            &amp;{' '}
+                                            <code className="text-emerald-300">{'{{char}}'}</code>)
+                                          </span>
+                                          <span className="tabular-nums text-slate-500">
+                                            {stPromptDraft.content.length.toLocaleString('vi-VN')} ký tự · ~
+                                            {estimateTextTokens(
+                                              stPromptDraft.content,
+                                            ).toLocaleString('vi-VN')}{' '}
+                                            tok
+                                          </span>
+                                        </div>
+                                        <textarea
+                                          value={stPromptDraft.content}
+                                          onChange={(e) =>
+                                            setStPromptDraft((prev) =>
+                                              prev
+                                                ? { ...prev, content: e.target.value }
+                                                : prev,
+                                            )
+                                          }
+                                          rows={7}
+                                          className="w-full rounded-xl bg-[#0d1729] p-2.5 font-mono text-[11px] leading-relaxed text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                                        />
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="font-mono text-[10px] text-slate-500 truncate max-w-[200px]">
+                                          id: {item.identifier}
+                                        </span>
+                                        <div className="flex items-center gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setExpandedStPromptKey(null);
+                                              setStPromptDraft(null);
+                                            }}
+                                            className="min-h-[34px] rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.1]"
+                                          >
+                                            Đóng
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleSaveStPromptDraft(
+                                                pack.id,
+                                                item.identifier,
+                                              )
+                                            }
+                                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-500/25 px-3 text-xs font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-500/35"
+                                          >
+                                            <Save className="h-3.5 w-3.5" />
+                                            <span>Lưu mục này</span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

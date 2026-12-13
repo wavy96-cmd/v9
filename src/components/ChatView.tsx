@@ -86,6 +86,7 @@ import {
   type Turn,
   type ViewName,
 } from '../types/ark';
+import { getActiveSillyTavernPreset } from '../utils/sillyTavernPreset';
 import {
   generateCultivationRankingsWithAi,
   getMemorySessionKey,
@@ -688,6 +689,10 @@ export const ChatView = memo(function ChatView({
   onStopMemoryBackfill,
 }: ChatViewProps) {
   const draftScopeKey = appState.activeStoryCompanionId || 'main';
+  const activeStPresetSummary = useMemo(
+    () => getActiveSillyTavernPreset(appState.tawaPreset),
+    [appState.tawaPreset],
+  );
   const submitLockRef = useRef<boolean>(false);
   const aiSuggestLockRef = useRef<boolean>(false);
   const storyImgLockRef = useRef<boolean>(false);
@@ -4816,6 +4821,21 @@ export const ChatView = memo(function ChatView({
                     {zenMode ? 'Thoát tập trung' : 'Đọc tập trung'}
                   </span>
                 </button>
+
+                {/* Active SillyTavern Preset Quick Badge */}
+                {!zenMode && activeStPresetSummary.pack && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('preset')}
+                    title={`Preset: ${activeStPresetSummary.pack.name} · ${activeStPresetSummary.activeCount} mục đang bật — chạm để quản lý`}
+                    className="inline-flex min-h-[38px] sm:min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-500/16 px-2.5 text-xs font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/35 transition-all hover:bg-emerald-500/24 active:scale-[0.98] whitespace-nowrap tabular-nums"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                    <span>
+                      Preset ({activeStPresetSummary.activeCount} Active)
+                    </span>
+                  </button>
+                )}
 
                 {/* Quick 1-tap Showbiz Phone Button — CHỈ hiện khi bật Smartphone UI trong Cài đặt */}
                 {!zenMode && canUseShowbizPhoneUi && (

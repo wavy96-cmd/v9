@@ -6782,12 +6782,36 @@ export function hasImageGeneratorConfigured(
   return Boolean((config.seedreamUrl || config.proxyUrl || '').trim());
 }
 
+export type SillyTavernPromptRole = 'system' | 'user' | 'assistant';
+
+export interface SillyTavernPromptItem {
+  identifier: string;
+  name: string;
+  role: SillyTavernPromptRole;
+  content: string;
+  enabled: boolean;
+  isMarker?: boolean;
+  injectionPosition?: number;
+  injectionDepth?: number;
+  injectionOrder?: number;
+}
+
+export interface SillyTavernPresetPack {
+  id: string;
+  name: string;
+  importedAt: string;
+  sourceFileName?: string;
+  prompts: SillyTavernPromptItem[];
+}
+
 export interface TawaPreset {
   modules: PresetModule[];
   prefillEnabled: boolean;
   prefill: string;
   exclusiveStyleMode?: boolean;
   deletedEmbeddedIds?: string[];
+  sillyTavernPresets?: SillyTavernPresetPack[];
+  activeSillyTavernPresetId?: string | null;
 }
 
 export interface ContextConfig {

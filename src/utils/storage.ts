@@ -117,6 +117,7 @@ import type {
   ShowbizYoutubeChannelEntry,
   ShowbizYoutubeCreatorType,
   ShowbizYoutubeReactionVideo,
+  SillyTavernPresetPack,
   StoryClockState,
   StoryImageConfig,
   TawaPreset,
@@ -126,6 +127,7 @@ import type {
   WorldInfo,
   WorldLorebookEntry,
 } from '../types/ark';
+import { normalizeSillyTavernPresetPacks } from './sillyTavernPreset';
 
 const VALID_WARDROBE_SLOTS = new Set<ShowbizWardrobeSlot>([
   'clothing',
@@ -2984,6 +2986,15 @@ export function normalizeTawaPreset(
   const fallbackDeleted = normalizeDeletedEmbeddedIds(
     fallback?.deletedEmbeddedIds,
   );
+  const fallbackStPacks = normalizeSillyTavernPresetPacks(
+    fallback?.sillyTavernPresets,
+  );
+  const fallbackActiveStId =
+    typeof fallback?.activeSillyTavernPresetId === 'string' &&
+    fallbackStPacks.some((p) => p.id === fallback.activeSillyTavernPresetId)
+      ? fallback.activeSillyTavernPresetId
+      : null;
+
   const base: TawaPreset = fallback
     ? {
         modules: ensureBuiltinPresetModules(fallback.modules, fallbackDeleted),
@@ -2994,6 +3005,8 @@ export function normalizeTawaPreset(
             ? fallback.exclusiveStyleMode
             : defaultExclusiveStyle,
         deletedEmbeddedIds: fallbackDeleted,
+        sillyTavernPresets: fallbackStPacks,
+        activeSillyTavernPresetId: fallbackActiveStId,
       }
     : {
         modules: createDefaultModules(),
@@ -3001,6 +3014,8 @@ export function normalizeTawaPreset(
         prefill: defaultPrefill,
         exclusiveStyleMode: defaultExclusiveStyle,
         deletedEmbeddedIds: [],
+        sillyTavernPresets: [],
+        activeSillyTavernPresetId: null,
       };
 
   if (!raw || typeof raw !== 'object') return base;
@@ -3010,11 +3025,28 @@ export function normalizeTawaPreset(
     prefill?: string;
     exclusiveStyleMode?: boolean;
     deletedEmbeddedIds?: string[];
+    sillyTavernPresets?: SillyTavernPresetPack[];
+    activeSillyTavernPresetId?: string | null;
   };
 
   const deletedEmbeddedIds = Array.isArray(rec.deletedEmbeddedIds)
     ? normalizeDeletedEmbeddedIds(rec.deletedEmbeddedIds)
     : base.deletedEmbeddedIds || [];
+
+  const sillyTavernPresets = Array.isArray(rec.sillyTavernPresets)
+    ? normalizeSillyTavernPresetPacks(rec.sillyTavernPresets)
+    : base.sillyTavernPresets || [];
+
+  const rawActiveStId =
+    rec.activeSillyTavernPresetId === null
+      ? null
+      : typeof rec.activeSillyTavernPresetId === 'string'
+        ? rec.activeSillyTavernPresetId.trim()
+        : base.activeSillyTavernPresetId ?? null;
+  const activeSillyTavernPresetId =
+    rawActiveStId && sillyTavernPresets.some((p) => p.id === rawActiveStId)
+      ? rawActiveStId
+      : null;
 
   return {
     modules: Array.isArray(rec.modules)
@@ -3033,6 +3065,8 @@ export function normalizeTawaPreset(
         ? rec.exclusiveStyleMode
         : base.exclusiveStyleMode,
     deletedEmbeddedIds,
+    sillyTavernPresets,
+    activeSillyTavernPresetId,
   };
 }
 
@@ -3884,6 +3918,8 @@ export function createInitialState(): ArkState {
           ? EMBEDDED_PRESET_SETTINGS.exclusiveStyleMode
           : true,
       deletedEmbeddedIds: [],
+      sillyTavernPresets: [],
+      activeSillyTavernPresetId: null,
     },
     context: {
       historyTurns: 16,

@@ -13255,6 +13255,15 @@ export default function App() {
                       ...(Array.isArray(options?.deletedEmbeddedIds)
                         ? { deletedEmbeddedIds: options.deletedEmbeddedIds }
                         : {}),
+                      ...(Array.isArray(options?.sillyTavernPresets)
+                        ? { sillyTavernPresets: options.sillyTavernPresets }
+                        : {}),
+                      ...(options?.activeSillyTavernPresetId !== undefined
+                        ? {
+                            activeSillyTavernPresetId:
+                              options.activeSillyTavernPresetId,
+                          }
+                        : {}),
                     },
                   };
                   stateRef.current = nextState;
@@ -13276,6 +13285,7 @@ export default function App() {
                       prefill: DEFAULT_PREFILL,
                       exclusiveStyleMode: true,
                       deletedEmbeddedIds: [],
+                      activeSillyTavernPresetId: null,
                     },
                   };
                   stateRef.current = nextState;
