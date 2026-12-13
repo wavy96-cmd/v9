@@ -15,6 +15,7 @@ export type WorldGenreId =
   | 'football'
   | 'webnovel'
   | 'tycoon'
+  | 'tycoon_cashback'
   | 'sandbox_god'
   | 'beast_tamer'
   | 'real_world_sim'
@@ -5445,6 +5446,26 @@ export interface MvuEidolonVrmmoMeta {
 
 export type WorldRulePresetId = 'slow_cultivation';
 
+export type TycoonCashbackCity =
+  | 'Thượng Hải'
+  | 'Hàng Châu'
+  | 'Thâm Quyến'
+  | 'Bắc Kinh'
+  | 'Thành Đô';
+
+export type TycoonCashbackModeId =
+  | 'cashback_x2_x10'
+  | 'drama_disbursement'
+  | 'daily_black_card';
+
+export type TycoonCashbackDramaMode = 'balanced_fun' | 'heavy_dogblood';
+
+export interface TycoonCashbackProfile {
+  city: TycoonCashbackCity;
+  systemMode: TycoonCashbackModeId;
+  dramaMode: TycoonCashbackDramaMode;
+}
+
 export interface WorldInfo {
   name: string;
   genre?: WorldGenreId;
@@ -5466,6 +5487,7 @@ export interface WorldInfo {
   cyberpunkProfile?: CyberpunkProfile;
   webnovelProfile?: WebnovelProfile;
   tycoonProfile?: TycoonProfile;
+  tycoonCashbackProfile?: TycoonCashbackProfile;
   sandboxGodProfile?: SandboxGodProfile;
   beastTamerProfile?: BeastTamerProfile;
   realWorldSimProfile?: RealWorldSimProfile;
@@ -5872,6 +5894,7 @@ export interface WorldSetupPayload {
   cyberpunkProfile?: CyberpunkProfile;
   webnovelProfile?: WebnovelProfile;
   tycoonProfile?: TycoonProfile;
+  tycoonCashbackProfile?: TycoonCashbackProfile;
   sandboxGodProfile?: SandboxGodProfile;
   beastTamerProfile?: BeastTamerProfile;
   realWorldSimProfile?: RealWorldSimProfile;

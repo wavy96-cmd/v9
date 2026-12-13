@@ -25937,6 +25937,8 @@ export async function generateWorldSetupWithAi(options: {
       'Theo Đuổi Ước Mơ Tại Khởi Điểm 1.3 (Văn Học Mạng) — mô phỏng sự nghiệp tác giả tiểu thuyết mạng tại Trung Quốc (Khởi Điểm, Tấn Giang, Phiên Xoay, Phi Lư, Túng Hoành, Thất Miêu): hai tầng Hiện Thực & Truyện Đang Viết, nhuận bút CNY (¥), hệ thống ký hợp đồng, đề cử Tam Giang/VIP, biên tập viên Mật Ong, trợ lý Bánh Rán/Thang Viên & cộng đồng độc giả (webnovel)',
     tycoon:
       'Thương Trường · Đế Chế Tài Chính & Công Nghệ — xây dựng đế chế công nghệ/tài chính toàn cầu (Silicon Valley, Phố Wall, Seoul, Thượng Hải, Việt Nam), gọi vốn, chứng khoán, M&A, đầu tư Showbiz/Bóng đá/Esports/IP & giới thượng lưu đời thật (tycoon)',
+    tycoon_cashback:
+      'Thần Hào · Hệ Thống Hoàn Tiền Cẩu Huyết — nam sinh viên năm 2 Trung Quốc 2026 hay cúp tiết nằm ký túc xá, gia đình ở quê khá giả nhưng quản lý chặt nên đang kẹt tiền cuối tháng; hệ thống 100% thuần tiền bạc (hoàn tiền tiêu xài x2–x10, quỹ giải ngân cẩu huyết hoặc thẻ đen vô hạn theo ngày), tuyệt đối cấm thưởng y thuật/võ thuật/nấu ăn/lái xe thần sầu hay bắt chạy bàn/khởi nghiệp khổ sai (tycoon_cashback)',
     sandbox_god:
       'Chăn Nuôi Toàn Nhân Loại · Sa Bàn Sáng Thế — chủ nhân Trùng Sào Phó Não ở vườn đồi 100 mẫu Đồng Thành với ¥40,000 tệ vốn thực tế, sáng thế Đại Sa Bàn (Babylon/Vu Sư/Tu Tiên, gia tốc 100x/10.000x/1:1), mở Tiểu Sa Bàn "Bào Tử Tiến Hóa" kéo game thủ Đệ Tứ Thiên Tai, giới hạn 5 Slot Gene & thang cảnh giới Cấp 1–12 (sandbox_god)',
     beast_tamer:
@@ -26138,6 +26140,7 @@ export async function generateWorldSetupWithAi(options: {
       football: 2026,
       webnovel: 2024,
       tycoon: 2026,
+      tycoon_cashback: 2026,
       sandbox_god: 2024,
       beast_tamer: 30001,
       real_world_sim: 2026,

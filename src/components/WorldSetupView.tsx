@@ -46,6 +46,7 @@ import type {
   SandboxGodProfile,
   ShowbizRegionId,
   HunterJjkWorldProfile,
+  TycoonCashbackProfile,
   TycoonProfile,
   ViewName,
   WebnovelProfile,
@@ -226,6 +227,27 @@ import {
   TYCOON_ORIGIN_PRESETS,
   TYCOON_YEAR_PRESETS,
 } from '../data/tycoonBuiltInLorebook';
+import {
+  buildTycoonCashbackGoldenFingerRule,
+  buildTycoonCashbackMcBackstory,
+  buildTycoonCashbackOpeningScenario,
+  buildTycoonCashbackWorldRules,
+  buildTycoonCashbackWorldSetting,
+  DEFAULT_TYCOON_CASHBACK_PROFILE,
+  getTycoonCashbackBuiltInLorebookEntries,
+  getTycoonCashbackDramaMeta,
+  getTycoonCashbackModeMeta,
+  isDefaultTycoonCashbackOpeningText,
+  mergeWithTycoonCashbackBuiltInLorebook,
+  normalizeTycoonCashbackProfile,
+  resolveTycoonCashbackDramaLevel,
+  stripTycoonCashbackBuiltInLorebook,
+  TYCOON_CASHBACK_BUILTIN_ENTRY_PREFIX,
+  TYCOON_CASHBACK_BUILTIN_LOREBOOK_META,
+  TYCOON_CASHBACK_CITY_OPTIONS,
+  TYCOON_CASHBACK_DRAMA_OPTIONS,
+  TYCOON_CASHBACK_MODE_OPTIONS,
+} from '../data/tycoonCashbackBuiltInLorebook';
 import {
   DEFAULT_SANDBOX_GOD_PROFILE,
   getSandboxCreatorBuiltInLorebookEntries,
@@ -604,6 +626,12 @@ export function WorldSetupView({
     normalizeTycoonProfile(state.world?.tycoonProfile),
   );
 
+  // Dedicated Thần Hào · Hệ Thống Hoàn Tiền Cẩu Huyết Profile
+  const [tycoonCashbackProfile, setTycoonCashbackProfile] =
+    useState<TycoonCashbackProfile>(() =>
+      normalizeTycoonCashbackProfile(state.world?.tycoonCashbackProfile),
+    );
+
   // Dedicated Chăn Nuôi Toàn Nhân Loại · Sa Bàn Sáng Thế Profile
   const [sandboxGodProfile, setSandboxGodProfile] = useState<SandboxGodProfile>(
     () => normalizeSandboxGodProfile(state.world?.sandboxGodProfile),
@@ -695,34 +723,39 @@ export function WorldSetupView({
                                 state.world?.webnovelProfile ||
                                   DEFAULT_WEBNOVEL_PROFILE,
                               )
-                            : initialGenre === 'tycoon'
-                              ? getTycoonBuiltInLorebookEntries(
-                                  state.world?.tycoonProfile ||
-                                    DEFAULT_TYCOON_PROFILE,
-                                )
-                              : initialGenre === 'sandbox_god'
-                                ? getSandboxCreatorBuiltInLorebookEntries()
-                                : initialGenre === 'beast_tamer'
-                                  ? getBeastTamerBuiltInLorebookEntries()
-                                  : initialGenre === 'real_world_sim'
-                                    ? getRealWorldSimBuiltInLorebookEntries()
-                                    : initialGenre === 'huang_tian_hou_thu'
-                                      ? getHuangTianHouThuBuiltInLorebookEntries()
-                                      : initialGenre === 'eidolon_vrmmo'
-                                        ? getEidolonVrmmoBuiltInLorebookEntries()
-                                        : initialGenre === 'xianxia_vrmmo'
-                                          ? getXianxiaVrmmoBuiltInLorebookEntries()
-                                          : initialGenre === 'kairo_studio'
-                                            ? getKairoStudioBuiltInLorebookEntries()
-                                          : initialGenre === 'apocalypse'
-                                ? getApocalypseBuiltInLorebookEntries()
-                                : initialGenre === 'xuanhuan'
-                                  ? getDouluoBuiltInLorebookEntries()
-                                  : initialGenre === 'different_life'
-                                    ? getKhacBietVanTuongBuiltInLorebookEntries()
-                                    : initialGenre === 'scifi'
-                                      ? getCyberpunkBuiltInLorebookEntries()
-                                      : [],
+                              : initialGenre === 'tycoon'
+                                ? getTycoonBuiltInLorebookEntries(
+                                    state.world?.tycoonProfile ||
+                                      DEFAULT_TYCOON_PROFILE,
+                                  )
+                                : initialGenre === 'tycoon_cashback'
+                                  ? getTycoonCashbackBuiltInLorebookEntries(
+                                      state.world?.tycoonCashbackProfile ||
+                                        DEFAULT_TYCOON_CASHBACK_PROFILE,
+                                    )
+                                : initialGenre === 'sandbox_god'
+                                  ? getSandboxCreatorBuiltInLorebookEntries()
+                                  : initialGenre === 'beast_tamer'
+                                    ? getBeastTamerBuiltInLorebookEntries()
+                                    : initialGenre === 'real_world_sim'
+                                      ? getRealWorldSimBuiltInLorebookEntries()
+                                      : initialGenre === 'huang_tian_hou_thu'
+                                        ? getHuangTianHouThuBuiltInLorebookEntries()
+                                        : initialGenre === 'eidolon_vrmmo'
+                                          ? getEidolonVrmmoBuiltInLorebookEntries()
+                                          : initialGenre === 'xianxia_vrmmo'
+                                            ? getXianxiaVrmmoBuiltInLorebookEntries()
+                                            : initialGenre === 'kairo_studio'
+                                              ? getKairoStudioBuiltInLorebookEntries()
+                                            : initialGenre === 'apocalypse'
+                                  ? getApocalypseBuiltInLorebookEntries()
+                                  : initialGenre === 'xuanhuan'
+                                    ? getDouluoBuiltInLorebookEntries()
+                                    : initialGenre === 'different_life'
+                                      ? getKhacBietVanTuongBuiltInLorebookEntries()
+                                      : initialGenre === 'scifi'
+                                        ? getCyberpunkBuiltInLorebookEntries()
+                                        : [],
   );
 
   useEffect(() => {
@@ -738,6 +771,13 @@ export function WorldSetupView({
       mergeWithTycoonBuiltInLorebook(prev, { mode: tycoonProfile.mode }),
     );
   }, [genre, tycoonProfile.mode]);
+
+  useEffect(() => {
+    if (genre !== 'tycoon_cashback') return;
+    setLorebookEntries((prev) =>
+      mergeWithTycoonCashbackBuiltInLorebook(prev, tycoonCashbackProfile),
+    );
+  }, [genre, tycoonCashbackProfile]);
 
   // Opening scenario & launch mode
   const [openingScenario, setOpeningScenario] = useState('');
@@ -864,6 +904,28 @@ export function WorldSetupView({
     }
   };
 
+  const applyTycoonCashbackProfileChange = (
+    updater: (prev: TycoonCashbackProfile) => TycoonCashbackProfile,
+  ) => {
+    setTycoonCashbackProfile((prev) => {
+      const next = normalizeTycoonCashbackProfile(updater(prev));
+      setDramaLevel(resolveTycoonCashbackDramaLevel(next.dramaMode));
+      setEraLabel(`Thứ Ba · Năm 2026 · ${next.city}`);
+      setSetting(buildTycoonCashbackWorldSetting(next));
+      setRules(buildTycoonCashbackWorldRules(next));
+      if (isDefaultTycoonCashbackOpeningText(openingScenario)) {
+        setOpeningScenario(buildTycoonCashbackOpeningScenario(next));
+      }
+      if (!mcPersonalRulesTouchedRef.current) {
+        setMcPersonalRules(buildTycoonCashbackGoldenFingerRule(next));
+      }
+      if (!mcBackstoryTouchedRef.current) {
+        setMcBackstory(buildTycoonCashbackMcBackstory(next));
+      }
+      return next;
+    });
+  };
+
   const handleSelectGenre = (nextGenre: WorldGenreId) => {
     const genreChanged = nextGenre !== genre;
     const nextMartial = nextGenre === 'ancient' ? enableMartialSystem : false;
@@ -880,29 +942,31 @@ export function WorldSetupView({
       enableMartialSystem: nextMartial,
     });
     const stripOtherBuiltIns = (entries: WorldLorebookEntry[]) =>
-      stripKairoStudioBuiltInLorebook(
-        stripXianxiaVrmmoBuiltInLorebook(
-          stripEidolonVrmmoBuiltInLorebook(
-            stripHuangTianHouThuBuiltInLorebook(
-              stripRealWorldSimBuiltInLorebook(
-                stripBeastTamerBuiltInLorebook(
-                  stripSandboxCreatorBuiltInLorebook(
-                    stripTycoonBuiltInLorebook(
-                      stripWebnovelBuiltInLorebook(
-                        stripFootballBuiltInLorebook(
-                          stripCyberpunkBuiltInLorebook(
-                            stripKhacBietVanTuongBuiltInLorebook(
-                              stripDongKinhBuiltInLorebook(
-                                stripDouluoBuiltInLorebook(
-                                  stripApocalypseBuiltInLorebook(
-                                    stripShowbizBuiltInLorebook(
-                                      stripHunterJujutsuBuiltInLorebook(
-                                        stripCourtIntrigueBuiltInLorebook(
-                                          stripEsportsBuiltInLorebook(
-                                            stripHkTriadBuiltInLorebook(
-                                              stripPokemonBuiltInLorebook(
-                                                stripTuTienBuiltInLorebook(
-                                                  stripOnePieceBuiltInLorebook(entries),
+      stripTycoonCashbackBuiltInLorebook(
+        stripKairoStudioBuiltInLorebook(
+          stripXianxiaVrmmoBuiltInLorebook(
+            stripEidolonVrmmoBuiltInLorebook(
+              stripHuangTianHouThuBuiltInLorebook(
+                stripRealWorldSimBuiltInLorebook(
+                  stripBeastTamerBuiltInLorebook(
+                    stripSandboxCreatorBuiltInLorebook(
+                      stripTycoonBuiltInLorebook(
+                        stripWebnovelBuiltInLorebook(
+                          stripFootballBuiltInLorebook(
+                            stripCyberpunkBuiltInLorebook(
+                              stripKhacBietVanTuongBuiltInLorebook(
+                                stripDongKinhBuiltInLorebook(
+                                  stripDouluoBuiltInLorebook(
+                                    stripApocalypseBuiltInLorebook(
+                                      stripShowbizBuiltInLorebook(
+                                        stripHunterJujutsuBuiltInLorebook(
+                                          stripCourtIntrigueBuiltInLorebook(
+                                            stripEsportsBuiltInLorebook(
+                                              stripHkTriadBuiltInLorebook(
+                                                stripPokemonBuiltInLorebook(
+                                                  stripTuTienBuiltInLorebook(
+                                                    stripOnePieceBuiltInLorebook(entries),
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -976,6 +1040,13 @@ export function WorldSetupView({
       setLorebookEntries((prev) =>
         mergeWithTycoonBuiltInLorebook(stripOtherBuiltIns(prev), tycoonProfile),
       );
+    } else if (nextGenre === 'tycoon_cashback') {
+      setLorebookEntries((prev) =>
+        mergeWithTycoonCashbackBuiltInLorebook(
+          stripOtherBuiltIns(prev),
+          tycoonCashbackProfile,
+        ),
+      );
     } else if (nextGenre === 'sandbox_god') {
       setLorebookEntries((prev) =>
         mergeWithSandboxCreatorBuiltInLorebook(stripOtherBuiltIns(prev)),
@@ -1023,21 +1094,70 @@ export function WorldSetupView({
     } else {
       setLorebookEntries((prev) => stripOtherBuiltIns(prev));
     }
-    if (genreChanged) {
-      clearStaleCharacterFieldsOnContextSwitch({ forceClearAvatar: true });
-    }
+
+    // Always overwrite old-save MC fields & opening scenario with the selected Preset's defaults
     const preset = getWorldGenrePreset(nextGenre);
-    if (!clockTouched) {
-      setClockYear(preset.defaultClock.year);
-      setClockMonth(preset.defaultClock.month);
-      setClockDay(preset.defaultClock.day);
-      setClockHour(preset.defaultClock.hour);
-      setClockMinute(preset.defaultClock.minute);
-      setEraLabel(preset.defaultClock.eraLabel);
+    const tpl = preset.starterTemplate;
+    setMcName(tpl.mc.name);
+    setMcPronoun(tpl.mc.pronoun);
+    setMcRole(tpl.mc.role);
+    setMcDescription(tpl.mc.description);
+    setMcAbsentAtStart(tpl.mc.absentAtStart);
+    setMcGender(nextGenre === 'tycoon_cashback' ? 'Nam' : '');
+    setMcAge(nextGenre === 'tycoon_cashback' ? '20' : '');
+    setMcPersonalRules(
+      nextGenre === 'tycoon_cashback'
+        ? buildTycoonCashbackGoldenFingerRule(tycoonCashbackProfile)
+        : '',
+    );
+    setMcBackstory(
+      nextGenre === 'tycoon_cashback'
+        ? buildTycoonCashbackMcBackstory(tycoonCashbackProfile)
+        : '',
+    );
+    setMcInitialRelationships('');
+    setMcAvatarData('');
+    mcAvatarPickedInSessionRef.current = false;
+    mcPersonalRulesTouchedRef.current = false;
+    mcBackstoryTouchedRef.current = false;
+    mcRelationsTouchedRef.current = false;
+
+    setOpeningScenario(
+      nextGenre === 'tycoon_cashback'
+        ? buildTycoonCashbackOpeningScenario(tycoonCashbackProfile)
+        : tpl.openingScenario,
+    );
+
+    if (nextGenre === 'tycoon_cashback') {
+      setWorldName(tpl.worldName);
+      setSetting(buildTycoonCashbackWorldSetting(tycoonCashbackProfile));
+      setRules(buildTycoonCashbackWorldRules(tycoonCashbackProfile));
+      setAtmosphere(tpl.atmosphere);
+      setNpcs([]);
+    } else if (genreChanged) {
+      setWorldName('');
+      setSetting('');
+      setRules('');
+      setAtmosphere('');
+      setNpcs([]);
     }
-    if (!rules.trim() && !atmosphere.trim()) {
-      setDramaLevel(preset.defaultDramaLevel);
-    }
+
+    setClockYear(preset.defaultClock.year);
+    setClockMonth(preset.defaultClock.month);
+    setClockDay(preset.defaultClock.day);
+    setClockHour(preset.defaultClock.hour);
+    setClockMinute(preset.defaultClock.minute);
+    setEraLabel(
+      nextGenre === 'tycoon_cashback'
+        ? `Thứ Ba · Năm 2026 · ${tycoonCashbackProfile.city}`
+        : preset.defaultClock.eraLabel,
+    );
+    setClockTouched(false);
+    setDramaLevel(
+      nextGenre === 'tycoon_cashback'
+        ? resolveTycoonCashbackDramaLevel(tycoonCashbackProfile.dramaMode)
+        : preset.defaultDramaLevel,
+    );
   };
 
   const updateClockNumber = (
@@ -1069,23 +1189,54 @@ export function WorldSetupView({
   const handleApplyStarterTemplate = () => {
     const tpl = currentPreset.starterTemplate;
     setWorldName(tpl.worldName);
-    setSetting(tpl.setting);
-    setRules(tpl.rules);
+    setSetting(
+      genre === 'tycoon_cashback'
+        ? buildTycoonCashbackWorldSetting(tycoonCashbackProfile)
+        : tpl.setting,
+    );
+    setRules(
+      genre === 'tycoon_cashback'
+        ? buildTycoonCashbackWorldRules(tycoonCashbackProfile)
+        : tpl.rules,
+    );
     setAtmosphere(tpl.atmosphere);
-    setDramaLevel(tpl.dramaLevel);
+    setDramaLevel(
+      genre === 'tycoon_cashback'
+        ? resolveTycoonCashbackDramaLevel(tycoonCashbackProfile.dramaMode)
+        : tpl.dramaLevel,
+    );
     setClockYear(currentPreset.defaultClock.year);
     setClockMonth(currentPreset.defaultClock.month);
     setClockDay(currentPreset.defaultClock.day);
     setClockHour(currentPreset.defaultClock.hour);
     setClockMinute(currentPreset.defaultClock.minute);
-    setEraLabel(currentPreset.defaultClock.eraLabel);
+    setEraLabel(
+      genre === 'tycoon_cashback'
+        ? `Thứ Ba · Năm 2026 · ${tycoonCashbackProfile.city}`
+        : currentPreset.defaultClock.eraLabel,
+    );
     setClockTouched(true);
     setMcName(tpl.mc.name);
     setMcPronoun(tpl.mc.pronoun);
     setMcRole(tpl.mc.role);
     setMcDescription(tpl.mc.description);
     setMcAbsentAtStart(tpl.mc.absentAtStart);
-    clearStaleCharacterFieldsOnContextSwitch({ forceClearAvatar: true });
+    if (genre === 'tycoon_cashback') {
+      setMcGender('Nam');
+      setMcAge('20');
+      setMcPersonalRules(
+        buildTycoonCashbackGoldenFingerRule(tycoonCashbackProfile),
+      );
+      setMcBackstory(buildTycoonCashbackMcBackstory(tycoonCashbackProfile));
+      setMcInitialRelationships('');
+      setMcAvatarData('');
+      mcAvatarPickedInSessionRef.current = false;
+      mcPersonalRulesTouchedRef.current = false;
+      mcBackstoryTouchedRef.current = false;
+      mcRelationsTouchedRef.current = false;
+    } else {
+      clearStaleCharacterFieldsOnContextSwitch({ forceClearAvatar: true });
+    }
     if (genre !== 'showbiz') {
       clearShowbizMcFields();
     }
@@ -1096,7 +1247,11 @@ export function WorldSetupView({
         id: `tpl_npc_${nowTs}_${i}`,
       })),
     );
-    setOpeningScenario(tpl.openingScenario);
+    setOpeningScenario(
+      genre === 'tycoon_cashback'
+        ? buildTycoonCashbackOpeningScenario(tycoonCashbackProfile)
+        : tpl.openingScenario,
+    );
     setOpenSections((prev) => ({ ...prev, npcs: true, opening: true }));
     setAiStatusNote({
       text: `Đã điền mẫu gợi ý cho thể loại ${currentPreset.label}. Bạn có thể chỉnh sửa lại trước khi bắt đầu.`,
@@ -1328,6 +1483,7 @@ export function WorldSetupView({
     setApocalypseProfile({ ...DEFAULT_APOCALYPSE_PROFILE });
     setDouluoEra(DEFAULT_DOULUO_ERA);
     setTycoonProfile({ ...DEFAULT_TYCOON_PROFILE });
+    setTycoonCashbackProfile({ ...DEFAULT_TYCOON_CASHBACK_PROFILE });
     setSandboxGodProfile({ ...DEFAULT_SANDBOX_GOD_PROFILE });
     setBeastTamerProfile({ ...DEFAULT_BEAST_TAMER_PROFILE });
     setRealWorldSimProfile(normalizeRealWorldSimProfile(DEFAULT_REAL_WORLD_SIM_PROFILE));
@@ -1347,23 +1503,27 @@ export function WorldSetupView({
     setLorebookEntries(
       genre === 'tycoon'
         ? getTycoonBuiltInLorebookEntries(DEFAULT_TYCOON_PROFILE)
-        : genre === 'sandbox_god'
-          ? getSandboxCreatorBuiltInLorebookEntries()
-          : genre === 'beast_tamer'
-            ? getBeastTamerBuiltInLorebookEntries()
-            : genre === 'real_world_sim'
-              ? getRealWorldSimBuiltInLorebookEntries()
-              : genre === 'huang_tian_hou_thu'
-                ? getHuangTianHouThuBuiltInLorebookEntries()
-                : genre === 'eidolon_vrmmo'
-                  ? getEidolonVrmmoBuiltInLorebookEntries()
-                  : genre === 'xianxia_vrmmo'
-                    ? getXianxiaVrmmoBuiltInLorebookEntries()
-                    : genre === 'kairo_studio'
-                      ? getKairoStudioBuiltInLorebookEntries()
-                      : genre === 'different_life'
-                        ? getKhacBietVanTuongBuiltInLorebookEntries()
-                        : [],
+        : genre === 'tycoon_cashback'
+          ? getTycoonCashbackBuiltInLorebookEntries(
+              DEFAULT_TYCOON_CASHBACK_PROFILE,
+            )
+          : genre === 'sandbox_god'
+            ? getSandboxCreatorBuiltInLorebookEntries()
+            : genre === 'beast_tamer'
+              ? getBeastTamerBuiltInLorebookEntries()
+              : genre === 'real_world_sim'
+                ? getRealWorldSimBuiltInLorebookEntries()
+                : genre === 'huang_tian_hou_thu'
+                  ? getHuangTianHouThuBuiltInLorebookEntries()
+                  : genre === 'eidolon_vrmmo'
+                    ? getEidolonVrmmoBuiltInLorebookEntries()
+                    : genre === 'xianxia_vrmmo'
+                      ? getXianxiaVrmmoBuiltInLorebookEntries()
+                      : genre === 'kairo_studio'
+                        ? getKairoStudioBuiltInLorebookEntries()
+                        : genre === 'different_life'
+                          ? getKhacBietVanTuongBuiltInLorebookEntries()
+                          : [],
     );
     setOpeningScenario('');
     setAiStatusNote(null);
@@ -1705,6 +1865,11 @@ export function WorldSetupView({
           })
         : undefined;
 
+    const normalizedTycoonCashbackProfile: TycoonCashbackProfile | undefined =
+      genre === 'tycoon_cashback'
+        ? normalizeTycoonCashbackProfile(tycoonCashbackProfile)
+        : undefined;
+
     const normalizedSandboxGodProfile: SandboxGodProfile | undefined =
       genre === 'sandbox_god'
         ? normalizeSandboxGodProfile(sandboxGodProfile)
@@ -1801,6 +1966,9 @@ export function WorldSetupView({
           : genre === 'tycoon' && normalizedTycoonProfile
             ? mcRole.trim() ||
               `${normalizedTycoonProfile.identityTitle || 'Founder'} · ${normalizedTycoonProfile.companyName || ''}`
+            : genre === 'tycoon_cashback' && normalizedTycoonCashbackProfile
+              ? mcRole.trim() ||
+                `Nam sinh viên năm 2 đại học trọng điểm (${normalizedTycoonCashbackProfile.city}) · Chủ nhân Hệ Thống Thần Hào Thuần Tiền`
             : genre === 'sandbox_god' && normalizedSandboxGodProfile
               ? mcRole.trim() ||
                 `Chủ Nhân Trùng Sào · ${getSandboxGodStagePreset(normalizedSandboxGodProfile.stageId).label}`
@@ -1859,6 +2027,8 @@ export function WorldSetupView({
           ? `Họ tên thật: ${normalizedWebnovelProfile.fullName} · Nền tảng: ${normalizedWebnovelProfile.platform} · Tiểu thuyết: 《${normalizedWebnovelProfile.novelTitle}》 · ${normalizedWebnovelProfile.appearance}`
           : genre === 'tycoon' && normalizedTycoonProfile
             ? `Chế độ: ${normalizedTycoonProfile.mode === 'system' ? 'Hệ Thống Dắt Mối' : 'Thực Chiến'} · Xuất thân: ${normalizedTycoonProfile.originLabel} · Chiến trường: ${normalizedTycoonProfile.city} (${normalizedTycoonProfile.startYear}) · Tổ chức: ${normalizedTycoonProfile.companyName}`
+            : genre === 'tycoon_cashback' && normalizedTycoonCashbackProfile
+              ? `Thành phố: ${normalizedTycoonCashbackProfile.city} (2026) · Hệ thống thuần tiền 100%: ${getTycoonCashbackModeMeta(normalizedTycoonCashbackProfile.systemMode).label} · Mức độ cẩu huyết: ${getTycoonCashbackDramaMeta(normalizedTycoonCashbackProfile.dramaMode).label}`
             : genre === 'sandbox_god' && normalizedSandboxGodProfile
               ? `Giai đoạn: ${getSandboxGodStagePreset(normalizedSandboxGodProfile.stageId).label} · Đại Sa Bàn: ${normalizedSandboxGodProfile.sandboxName} (Gia tốc ${normalizedSandboxGodProfile.timeSpeed}) · Vốn thực tế: ¥${normalizedSandboxGodProfile.startingCashRmb.toLocaleString('en-US')} tệ · Tài sản: ${normalizedSandboxGodProfile.realAssetsNote}`
               : genre === 'beast_tamer' && normalizedBeastTamerProfile
@@ -1960,7 +2130,11 @@ export function WorldSetupView({
         : pokemonAutoOpening;
 
     const effectiveOpeningScenario =
-      genre === 'scifi' &&
+      genre === 'tycoon_cashback' &&
+      normalizedTycoonCashbackProfile &&
+      !openingScenario.trim()
+        ? buildTycoonCashbackOpeningScenario(normalizedTycoonCashbackProfile)
+        : genre === 'scifi' &&
       normalizedCyberpunkProfile &&
       !openingScenario.trim()
         ? buildCyberpunkNoirOpeningScenario(normalizedCyberpunkProfile)
@@ -1992,14 +2166,40 @@ export function WorldSetupView({
     const effectiveClockMonth = clockMonth;
     const effectiveClockDay = clockDay;
 
+    const effectiveSetting =
+      genre === 'tycoon_cashback' &&
+      normalizedTycoonCashbackProfile &&
+      !xianxiaAutoSetting
+        ? buildTycoonCashbackWorldSetting(normalizedTycoonCashbackProfile)
+        : xianxiaAutoSetting;
+
+    const effectiveRulesRaw =
+      genre === 'tycoon_cashback' &&
+      normalizedTycoonCashbackProfile &&
+      !rules.trim()
+        ? buildTycoonCashbackWorldRules(normalizedTycoonCashbackProfile)
+        : rules.trim();
+
+    const effectiveMcPersonalRules =
+      mcPersonalRules.trim() ||
+      (genre === 'tycoon_cashback' && normalizedTycoonCashbackProfile
+        ? buildTycoonCashbackGoldenFingerRule(normalizedTycoonCashbackProfile)
+        : '');
+
+    const effectiveMcBackstory =
+      pokemonAutoBackstory ||
+      (genre === 'tycoon_cashback' && normalizedTycoonCashbackProfile
+        ? buildTycoonCashbackMcBackstory(normalizedTycoonCashbackProfile)
+        : '');
+
     const payload: WorldSetupPayload = {
       worldName: cleanWorldName,
       genre,
       genreLabel: currentPreset.label,
       ...(includeShowbizData && mcRegion ? { region: mcRegion } : {}),
-      setting: xianxiaAutoSetting,
+      setting: effectiveSetting,
       rules: applySlowCultivationRuleToWorldRules(
-        rules.trim(),
+        effectiveRulesRaw,
         slowCultivation,
         genre,
       ),
@@ -2022,10 +2222,10 @@ export function WorldSetupView({
         ...(cleanHandle ? { handle: cleanHandle } : {}),
         role: effectiveMcRole,
         description: effectiveMcDesc,
-        ...(mcPersonalRules.trim()
-          ? { personalRules: mcPersonalRules.trim() }
+        ...(effectiveMcPersonalRules
+          ? { personalRules: effectiveMcPersonalRules }
           : {}),
-        ...(pokemonAutoBackstory ? { backstory: pokemonAutoBackstory } : {}),
+        ...(effectiveMcBackstory ? { backstory: effectiveMcBackstory } : {}),
         ...(mcInitialRelationships.trim()
           ? { initialRelationships: mcInitialRelationships.trim() }
           : {}),
@@ -2065,6 +2265,9 @@ export function WorldSetupView({
         : {}),
       ...(normalizedTycoonProfile
         ? { tycoonProfile: normalizedTycoonProfile }
+        : {}),
+      ...(normalizedTycoonCashbackProfile
+        ? { tycoonCashbackProfile: normalizedTycoonCashbackProfile }
         : {}),
       ...(normalizedSandboxGodProfile
         ? { sandboxGodProfile: normalizedSandboxGodProfile }
@@ -2943,6 +3146,154 @@ export function WorldSetupView({
                     placeholder="VD: Founder & CEO / Managing Partner..."
                     className="min-h-[38px] w-full rounded-xl border border-white/[0.1] bg-[#0b111e] px-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400/70 focus:outline-none"
                   />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Built-in Thần Hào · Hệ Thống Hoàn Tiền Cẩu Huyết Setup Panel */}
+          {genre === 'tycoon_cashback' && (
+            <div className="mt-3 space-y-3 rounded-2xl border border-amber-400/35 bg-[#121622]/95 p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-amber-200">
+                    Cấu Hình Nhanh · Thần Hào Hoàn Tiền Cẩu Huyết (Trung Quốc 2026)
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-400">
+                    {
+                      lorebookEntries.filter(
+                        (e) =>
+                          e.id.startsWith(TYCOON_CASHBACK_BUILTIN_ENTRY_PREFIX) &&
+                          e.enabled,
+                      ).length
+                    }
+                    /{TYCOON_CASHBACK_BUILTIN_LOREBOOK_META.entryCount} mục Lorebook
+                    đang bật · Kế thừa Showbiz, Văn Học Mạng, Thế Giới Thực &amp; Thương Trường (Thuần tiền 100%)
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenSections((prev) => ({ ...prev, lorebook: true }))
+                  }
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-amber-500/18 px-2.5 text-[11px] font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/40 transition-colors hover:bg-amber-500/28 whitespace-nowrap"
+                >
+                  <BookMarked className="h-3.5 w-3.5" />
+                  <span>
+                    Xem {TYCOON_CASHBACK_BUILTIN_LOREBOOK_META.entryCount} mục Lorebook
+                  </span>
+                </button>
+              </div>
+
+              {/* 1. Thành phố khởi đầu (chip chọn nhanh) */}
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold text-slate-300">
+                  1. Thành phố khởi đầu
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {TYCOON_CASHBACK_CITY_OPTIONS.map((cityOpt) => {
+                    const active = tycoonCashbackProfile.city === cityOpt.name;
+                    return (
+                      <button
+                        key={cityOpt.name}
+                        type="button"
+                        onClick={() =>
+                          applyTycoonCashbackProfileChange((prev) => ({
+                            ...prev,
+                            city: cityOpt.name,
+                          }))
+                        }
+                        className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold ring-1 ring-inset transition-all ${
+                          active
+                            ? 'bg-amber-500/22 text-amber-100 ring-amber-400/60'
+                            : 'bg-white/[0.04] text-slate-300 ring-white/[0.08] hover:bg-white/[0.08] hover:text-white'
+                        }`}
+                      >
+                        {cityOpt.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2. Chế độ Hệ Thống Thuần Tiền */}
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold text-slate-300">
+                  2. Chế độ Hệ Thống Thuần Tiền (chọn 1)
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {TYCOON_CASHBACK_MODE_OPTIONS.map((modeOpt) => {
+                    const active =
+                      tycoonCashbackProfile.systemMode === modeOpt.id;
+                    return (
+                      <button
+                        key={modeOpt.id}
+                        type="button"
+                        onClick={() =>
+                          applyTycoonCashbackProfileChange((prev) => ({
+                            ...prev,
+                            systemMode: modeOpt.id,
+                          }))
+                        }
+                        className={`flex flex-col items-start rounded-xl p-2.5 text-left ring-1 ring-inset transition-all ${
+                          active
+                            ? 'bg-amber-500/18 text-amber-100 ring-amber-400/60'
+                            : 'bg-white/[0.03] text-slate-300 ring-white/[0.08] hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1.5">
+                          <span className="font-bold leading-snug">
+                            {modeOpt.label}
+                          </span>
+                          <span className="shrink-0 rounded bg-black/30 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                            {modeOpt.badge}
+                          </span>
+                        </div>
+                        <span className="mt-1 text-[11px] leading-relaxed opacity-85">
+                          {modeOpt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. Mức độ Cẩu Huyết & Drama */}
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold text-slate-300">
+                  3. Mức độ Cẩu Huyết &amp; Drama
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {TYCOON_CASHBACK_DRAMA_OPTIONS.map((dramaOpt) => {
+                    const active =
+                      tycoonCashbackProfile.dramaMode === dramaOpt.id;
+                    return (
+                      <button
+                        key={dramaOpt.id}
+                        type="button"
+                        onClick={() =>
+                          applyTycoonCashbackProfileChange((prev) => ({
+                            ...prev,
+                            dramaMode: dramaOpt.id,
+                          }))
+                        }
+                        className={`flex flex-col items-start rounded-xl p-2.5 text-left ring-1 ring-inset transition-all ${
+                          active
+                            ? dramaOpt.id === 'heavy_dogblood'
+                              ? 'bg-rose-500/18 text-rose-100 ring-rose-400/60'
+                              : 'bg-emerald-500/18 text-emerald-100 ring-emerald-400/60'
+                            : 'bg-white/[0.03] text-slate-300 ring-white/[0.08] hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <span className="font-bold leading-snug">
+                          {dramaOpt.label}
+                        </span>
+                        <span className="mt-1 text-[11px] leading-relaxed opacity-85">
+                          {dramaOpt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>

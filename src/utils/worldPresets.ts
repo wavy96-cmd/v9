@@ -241,6 +241,66 @@ export const WORLD_GENRE_PRESETS: WorldGenrePreset[] = [
     },
   },
   {
+    id: 'tycoon_cashback',
+    label: 'Thần Hào · Hệ Thống Hoàn Tiền Cẩu Huyết',
+    shortDesc:
+      'Sinh viên năm 2 Trung Quốc 2026 · Gia đình khá giả ở quê nhưng đang kẹt tiền · Hệ thống thuần tiền 100% (không y thuật/võ thuật/nghề nghiệp xàm) & kịch bản cẩu huyết sảng khoái.',
+    usesEraLabel: true,
+    timeHint:
+      'Mốc đô thị Trung Quốc hiện đại năm 2026 · Sáng thứ Ba trong phòng ký túc xá đại học',
+    defaultClock: {
+      year: 2026,
+      month: 5,
+      day: 12,
+      hour: 9,
+      minute: 30,
+      eraLabel: 'Thứ Ba · Năm 2026 · Đô Thị Trung Quốc',
+    },
+    defaultDramaLevel: 'balanced',
+    placeholders: {
+      worldName: 'VD: Thần Hào Đại Học 2026 — Hoàn Tiền Cẩu Huyết',
+      setting:
+        'VD: Đô thị hiện đại Trung Quốc năm 2026 (Thượng Hải / Hàng Châu / Thâm Quyến / Bắc Kinh / Thành Đô) — giao thoa giữa ký túc xá đại học, WeChat/Douyin/Xiaohongshu và thế giới thượng lưu xa hoa...',
+      rules:
+        'VD: Hệ thống 100% thuần tiền bạc, tiêu xài, siêu xe, bất động sản & cổ phần; nguồn tiền hợp pháp miễn tra thuế; TUYỆT ĐỐI CẤM y thuật, võ thuật, nấu ăn, lái xe thần sầu hay chạy bàn/khởi nghiệp khổ sai.',
+      atmosphere:
+        'VD: Đô thị hiện đại nhịp nhanh, sảng khoái, hài hước duyên dáng giữa sinh viên cúp tiết và những cú quẹt thẻ đen chấn động đám đông',
+      eraLabel: 'VD: Thứ Ba · Năm 2026 · Thượng Hải',
+      mcRole:
+        'VD: Nam sinh viên năm 2 đại học trọng điểm · Chủ nhân Hệ Thống Thần Hào Thuần Tiền',
+      mcDesc:
+        'VD: Nam sinh viên năm 2 chán học hay trốn tiết nằm ký túc xá, kẹt tiền cuối tháng dù nhà ở quê khá giả nhưng bố mẹ quản lý chặt...',
+      openingScenario:
+        'Sáng thứ Ba tại phòng ký túc xá nam đại học ở Thượng Hải năm 2026. Bạn vừa cúp tiết chuyên ngành, mở WeChat thấy số dư còn đúng 138 tệ...',
+    },
+    quickIdeas: [
+      'Cúp tiết nằm ký túc xá còn 138 tệ thì kích hoạt Hoàn Tiền x2–x10 lần, đi thẳng trung tâm thương mại quẹt thẻ đen',
+      'Bị bạn gái cũ và phú nhị đại chê nghèo giữa quán bar VIP, tung Quỹ Giải Ngân Cẩu Huyết vả mặt cả hội trường',
+      'Tiêu sạch hạn mức Thẻ Đen Vô Hạn Theo Ngày trong vòng 24h để mở khóa penthouse ven sông và siêu xe giới hạn',
+    ],
+    starterTemplate: {
+      worldName: 'Đô Thị Thần Hào · Hệ Thống Hoàn Tiền Cẩu Huyết',
+      setting:
+        'Trung Quốc hiện đại năm 2026, lấy tâm điểm là Thượng Hải phồn hoa — giao thoa giữa đời sống đại học (ký túc xá, căng-tin, hội sinh viên, phố ẩm thực, WeChat, Douyin, Xiaohongshu) và thế giới thượng lưu xa hoa (Thang Thần Nhất Phẩm, Ngoại Bến, IFC Lục Gia Chủy, Tân Thiên Địa, Hằng Long Plaza, showroom siêu xe và private club VIP).',
+      rules:
+        '1. Hệ thống 100% thuần tiền bạc, tiêu xài, siêu xe, bất động sản và cổ phần. TUYỆT ĐỐI CẤM thưởng kỹ năng y thuật, võ thuật, nấu ăn, lái xe thần sầu hay bắt làm nhiệm vụ khởi nghiệp/chạy bàn khổ sai.\n2. Nguồn tiền hoàn toàn hợp pháp qua quỹ đầu tư nước ngoài, miễn tra thuế, không bao giờ khóa thẻ.\n3. Nhịp cẩu huyết giải trí sảng khoái với hiểu lầm thân phận nghèo – giàu, vả mặt trà xanh/phú nhị đại và tuyến hài hước giấu thân phận tỷ phú trước bố mẹ khá giả ở quê.\n4. Mọi NPC Trung Quốc phải có Họ + Tên đầy đủ 2–3 chữ kèm chỉ số Nhan sắc & Hảo cảm/Kinh ngạc.',
+      atmosphere:
+        'Đô thị hiện đại sảng khoái, nhịp kể cuốn hút, tương phản hài hước giữa sinh viên thích trốn tiết và độ chịu chơi của Thần Hào thuần tiền.',
+      dramaLevel: 'balanced',
+      mc: {
+        name: 'Trần Mặc',
+        pronoun: 'Tôi',
+        role: 'Nam sinh viên năm 2 đại học trọng điểm · Chủ nhân Hệ Thống Thần Hào Thuần Tiền',
+        description:
+          'Nam sinh viên năm 2 đại học trọng điểm tại Trung Quốc năm 2026. Chán ngấy việc học hành, suốt ngày trốn tiết nằm ký túc xá và đang cực kỳ kẹt tiền cuối tháng. Gia đình ở quê thực chất thuộc diện khá giả nhưng bố mẹ quản lý chặt, luôn đinh ninh con trai mình ở thành phố chăm chỉ đèn sách nên chỉ gửi sinh hoạt phí vừa đủ ăn học.',
+        absentAtStart: false,
+      },
+      npcs: [],
+      openingScenario:
+        'Sáng thứ Ba tại phòng ký túc xá nam đại học ở Thượng Hải năm 2026. Bạn vừa cúp tiết chuyên ngành, mở WeChat thấy số dư còn đúng 138 tệ trong khi mẹ ở quê vừa nhắn tin dặn dò "nhớ ăn uống đầy đủ để ôn thi cuối kỳ nhé con". Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.',
+    },
+  },
+  {
     id: 'hong_kong',
     label: 'Giang Hồ Hồng Kông',
     shortDesc:

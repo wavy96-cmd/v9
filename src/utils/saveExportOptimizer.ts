@@ -94,6 +94,7 @@ const WORLD_GENRE_FILENAME_LABELS: Readonly<Record<WorldGenreId, string>> =
     football: 'EA-FC-Bong-Da',
     webnovel: 'Khoi-Diem-Van-Hoc-Mang',
     tycoon: 'Thuong-Chien-Tai-Phiet',
+    tycoon_cashback: 'Than-Hao-Hoan-Tien',
     sandbox_god: 'Sang-The-Than-Minh',
     beast_tamer: 'Ngu-Thu',
     real_world_sim: 'Mo-Phong-Thuc-Te',
