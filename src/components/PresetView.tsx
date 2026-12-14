@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -7,6 +8,7 @@ import {
   ChevronUp,
   Copy,
   FileJson,
+  Filter,
   FolderDown,
   FolderUp,
   Layers,
@@ -36,14 +38,35 @@ import {
   parseUserPresetImportBundle,
 } from '../utils/embeddedPresets';
 import {
+  buildPlacementFlagsForScope,
+  clearArkPnpBackupBeforeSt,
+  compileSillyTavernRegex,
   countActiveSillyTavernPrompts,
   countContentSillyTavernPrompts,
+  disableNonEssentialArkModules,
+  enableUiParallelInLkPrismPack,
+  ensureKinhGioiDefaultRegexRules,
   estimateActivePackTokens,
   estimateTextTokens,
   exportSillyTavernPresetPackToJson,
+  exportSillyTavernRegexRulesToJson,
+  extractEmbeddedSillyTavernRegexRules,
   getActiveSillyTavernPreset,
+  hasLkPrismMeta,
+  isKinhGioiPresetPack,
+  mergeSillyTavernRegexRules,
   parseSillyTavernPresetJson,
+  parseSillyTavernRegexJson,
+  readArkPnpBackupBeforeSt,
+  readStoredSillyTavernRegexRules,
+  restoreArkModulesFromBackup,
+  saveArkPnpBackupBeforeSt,
+  subscribeSillyTavernRegexRules,
+  writeStoredSillyTavernRegexRules,
+  type SillyTavernRegexRule,
+  type SillyTavernRegexScope,
 } from '../utils/sillyTavernPreset';
+import { KinhGioiStudioModal } from './KinhGioiStudioModal';
 import {
   AGE_ANCHOR_PRESETS,
   createBaseBuiltinModules,
@@ -532,6 +555,33 @@ export function PresetView({
   >(null);
   const [stPasteOpen, setStPasteOpen] = useState(false);
   const [stPasteText, setStPasteText] = useState('');
+  const [kgStudioPackId, setKgStudioPackId] = useState<string | null>(null);
+
+  // SillyTavern Regex Rules State (stored in localStorage + live-synced to display & prompt pipeline)
+  const [stRegexRules, setStRegexRules] = useState<SillyTavernRegexRule[]>(() =>
+    readStoredSillyTavernRegexRules(),
+  );
+  const stRegexFileInputRef = useRef<HTMLInputElement>(null);
+  const [stRegexPasteOpen, setStRegexPasteOpen] = useState(false);
+  const [stRegexPasteText, setStRegexPasteText] = useState('');
+  const [stRegexAddOpen, setStRegexAddOpen] = useState(false);
+  const [stRegexConfirmClearAll, setStRegexConfirmClearAll] = useState(false);
+  const [editingStRegexId, setEditingStRegexId] = useState<string | null>(null);
+  const [stRegexDraft, setStRegexDraft] = useState<{
+    scriptName: string;
+    findRegex: string;
+    replaceString: string;
+    trimStringsText: string;
+    scope: SillyTavernRegexScope;
+    enabled: boolean;
+  }>({
+    scriptName: '',
+    findRegex: '',
+    replaceString: '',
+    trimStringsText: '',
+    scope: 'display',
+    enabled: true,
+  });
 
   // Create New Preset Modal State
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -587,6 +637,20 @@ export function PresetView({
       }),
     [stPacks, activeStPackId],
   );
+
+  const kgStudioPack = useMemo(
+    () =>
+      kgStudioPackId
+        ? stPacks.find((p) => p.id === kgStudioPackId) ?? null
+        : null,
+    [kgStudioPackId, stPacks],
+  );
+
+  useEffect(() => {
+    return subscribeSillyTavernRegexRules(() => {
+      setStRegexRules(readStoredSillyTavernRegexRules());
+    });
+  }, []);
 
   useEffect(
     () => () => {
@@ -949,16 +1013,39 @@ export function PresetView({
   const persistStPacks = (
     nextPacks: SillyTavernPresetPack[],
     nextActiveId: string | null,
-    options?: { silent?: boolean; message?: string },
+    options?: {
+      silent?: boolean;
+      message?: string;
+      modulesOverride?: PresetModule[];
+    },
   ) => {
+    const nextModulesToSave = options?.modulesOverride ?? modules;
+    if (options?.modulesOverride) {
+      setModules(options.modulesOverride);
+    }
     setStPacks(nextPacks);
     setActiveStPackId(nextActiveId);
-    onSavePreset(modules, prefill, {
+    onSavePreset(nextModulesToSave, prefill, {
       exclusiveStyleMode,
       sillyTavernPresets: nextPacks,
       activeSillyTavernPresetId: nextActiveId,
       silent: options?.silent,
       message: options?.message,
+    });
+  };
+
+  const handleDisableAllLegacyArkModules = () => {
+    const { nextModules, disabledCount } = disableNonEssentialArkModules(modules);
+    if (disabledCount === 0) {
+      onNotify?.(
+        'Tất cả mô-đun P&P Ark cũ đã tắt (chỉ giữ lại 03. Chat History & 04. Đóng thẻ </chathistory>).',
+      );
+      return;
+    }
+    setModules(nextModules);
+    onSavePreset(nextModules, prefill, {
+      exclusiveStyleMode,
+      message: `Đã tắt ${disabledCount} mô-đun P&P Ark cũ (giữ lại #47 Chat History & #48 Đóng thẻ </chathistory>).`,
     });
   };
 
@@ -968,10 +1055,42 @@ export function PresetView({
     const isCurrentlyActive = activeStPackId === packId;
     const nextActiveId = isCurrentlyActive ? null : packId;
     const activeItems = countActiveSillyTavernPrompts(target);
-    persistStPacks(stPacks, nextActiveId, {
-      message: isCurrentlyActive
-        ? `Đã tắt Preset SillyTavern "${target.name}". Quay về chuỗi Ark Lite mặc định.`
-        : `Đã kích hoạt Preset "${target.name}" (${activeItems} mục đang bật).`,
+
+    if (isCurrentlyActive) {
+      const restored = restoreArkModulesFromBackup(modules);
+      clearArkPnpBackupBeforeSt();
+      persistStPacks(stPacks, nextActiveId, {
+        modulesOverride: restored.hadBackup ? restored.nextModules : undefined,
+        message: restored.hadBackup
+          ? `Đã tắt Preset SillyTavern "${target.name}" và khôi phục lại ${restored.restoredCount} mô-đun P&P Ark trước đó.`
+          : `Đã tắt Preset SillyTavern "${target.name}". Quay về chuỗi Ark Lite mặc định.`,
+      });
+      return;
+    }
+
+    // Backing up current Ark P&P state only when transitioning from Ark Lite -> SillyTavern
+    if (!activeStPackId && !readArkPnpBackupBeforeSt()) {
+      saveArkPnpBackupBeforeSt(modules);
+    }
+    const parallelAuto = enableUiParallelInLkPrismPack(target);
+    const updatedPacks = parallelAuto.enabledNow
+      ? stPacks.map((p) => (p.id === packId ? parallelAuto.pack : p))
+      : stPacks;
+    const finalActiveItems = countActiveSillyTavernPrompts(parallelAuto.pack);
+    const cleaned = disableNonEssentialArkModules(modules);
+    const extraParts: string[] = [];
+    if (cleaned.disabledCount > 0) {
+      extraParts.push(`tự tắt ${cleaned.disabledCount} mô-đun P&P Ark cũ`);
+    }
+    if (parallelAuto.enabledNow) {
+      extraParts.push('tự bật Thẻ Tuyến Ngầm Song Song (ui_parallel_enabled)');
+    }
+    persistStPacks(updatedPacks, nextActiveId, {
+      modulesOverride: cleaned.nextModules,
+      message:
+        extraParts.length > 0
+          ? `Đã kích hoạt Preset "${target.name}" (${finalActiveItems} mục đang bật · ${extraParts.join(' · ')}).`
+          : `Đã kích hoạt Preset "${target.name}" (${finalActiveItems} mục đang bật).`,
     });
   };
 
@@ -1094,11 +1213,23 @@ export function PresetView({
   const handleDeleteStPack = (packId: string) => {
     const target = stPacks.find((p) => p.id === packId);
     const nextPacks = stPacks.filter((p) => p.id !== packId);
-    const nextActiveId = activeStPackId === packId ? null : activeStPackId;
+    const wasActive = activeStPackId === packId;
+    const nextActiveId = wasActive ? null : activeStPackId;
     if (expandedStPackId === packId) {
       setExpandedStPackId(null);
     }
     setConfirmDeleteStPackId(null);
+    if (wasActive) {
+      const restored = restoreArkModulesFromBackup(modules);
+      clearArkPnpBackupBeforeSt();
+      persistStPacks(nextPacks, nextActiveId, {
+        modulesOverride: restored.hadBackup ? restored.nextModules : undefined,
+        message: restored.hadBackup
+          ? `Đã xóa Preset SillyTavern "${target?.name || 'Preset'}" và khôi phục lại các mô-đun P&P Ark trước đó.`
+          : `Đã xóa Preset SillyTavern "${target?.name || 'Preset'}".`,
+      });
+      return;
+    }
     persistStPacks(nextPacks, nextActiveId, {
       message: `Đã xóa Preset SillyTavern "${target?.name || 'Preset'}".`,
     });
@@ -1129,7 +1260,8 @@ export function PresetView({
     // 1. Tự động nhận diện SillyTavern Chat Completion Preset JSON (TAWA / Kính Giới / ST)
     const stParsed = parseSillyTavernPresetJson(rawText, fileName);
     if (stParsed.ok) {
-      const incomingPack = stParsed.pack;
+      const parallelAuto = enableUiParallelInLkPrismPack(stParsed.pack);
+      const incomingPack = parallelAuto.pack;
       const existingSameIdx = stPacks.findIndex(
         (p) =>
           p.name.trim().toLowerCase() === incomingPack.name.trim().toLowerCase(),
@@ -1150,14 +1282,63 @@ export function PresetView({
         nextPacks = [incomingPack, ...stPacks];
       }
 
+      // Tự động trích xuất thêm extensions.regex_scripts & bổ sung 2 rule Kính Giới an toàn nếu là Preset Kính Giới
+      let embeddedRegexCount = 0;
+      try {
+        const rawObj = JSON.parse(rawText);
+        let embeddedRules = extractEmbeddedSillyTavernRegexRules(rawObj);
+        if (isKinhGioiPresetPack(incomingPack)) {
+          const ensured = ensureKinhGioiDefaultRegexRules(embeddedRules);
+          embeddedRules = ensured.nextRules;
+        }
+        if (embeddedRules.length > 0) {
+          const mergedRegex = mergeSillyTavernRegexRules(
+            stRegexRules,
+            embeddedRules,
+          );
+          const savedRegex = writeStoredSillyTavernRegexRules(
+            mergedRegex.nextRules,
+          );
+          setStRegexRules(savedRegex);
+          embeddedRegexCount =
+            mergedRegex.addedCount + mergedRegex.updatedCount;
+        }
+      } catch {
+        // Ignore embedded regex extraction errors
+      }
+
       const activeCount = countActiveSillyTavernPrompts(incomingPack);
       const totalCount = countContentSillyTavernPrompts(incomingPack);
+      if (!activeStPackId && !readArkPnpBackupBeforeSt()) {
+        saveArkPnpBackupBeforeSt(modules);
+      }
+      const cleaned = disableNonEssentialArkModules(modules);
       setExpandedStPackId(finalPackId);
       setStSearchQuery('');
       setStFilterMode('all');
       persistStPacks(nextPacks, finalPackId, {
-        message: `Đã nạp & kích hoạt Preset SillyTavern "${incomingPack.name}" (${activeCount}/${totalCount} mục đang bật).`,
+        modulesOverride: cleaned.nextModules,
+        message: `Đã nạp & kích hoạt Preset SillyTavern "${incomingPack.name}" (${activeCount}/${totalCount} mục đang bật${embeddedRegexCount > 0 ? ` · +${embeddedRegexCount} rule Regex đi kèm` : ''}${cleaned.disabledCount > 0 ? ` · đã tự tắt ${cleaned.disabledCount} mô-đun P&P Ark cũ` : ''}).`,
       });
+      return true;
+    }
+
+    // 1b. Tự động nhận diện nếu người dùng nạp nhầm tệp Regex SillyTavern vào ô Import Preset
+    const stRegexFallback = parseSillyTavernRegexJson(rawText);
+    if (stRegexFallback.ok) {
+      const merged = mergeSillyTavernRegexRules(
+        stRegexRules,
+        stRegexFallback.rules,
+      );
+      const saved = writeStoredSillyTavernRegexRules(merged.nextRules);
+      setStRegexRules(saved);
+      const warnSuffix =
+        stRegexFallback.invalidWarnings.length > 0
+          ? ` (${stRegexFallback.invalidWarnings.length} rule có regex không tương thích JS sẽ tự bỏ qua).`
+          : '.';
+      onNotify?.(
+        `Đã nạp ${stRegexFallback.rules.length} rule Regex SillyTavern (+${merged.addedCount} mới${merged.updatedCount > 0 ? `, cập nhật ${merged.updatedCount}` : ''})${warnSuffix}`,
+      );
       return true;
     }
 
@@ -1254,6 +1435,211 @@ export function PresetView({
     reader.readAsText(file, 'utf-8');
   };
 
+  // --- SillyTavern Regex Handlers ---
+  const persistStRegexRules = (
+    nextRules: SillyTavernRegexRule[],
+    message?: string,
+  ) => {
+    const saved = writeStoredSillyTavernRegexRules(nextRules);
+    setStRegexRules(saved);
+    if (message) {
+      onNotify?.(message);
+    }
+  };
+
+  const applyImportedStRegexJsonText = (rawText: string): boolean => {
+    const parsed = parseSillyTavernRegexJson(rawText);
+    if (!parsed.ok) {
+      onNotify?.(parsed.error, 'err');
+      return false;
+    }
+    const merged = mergeSillyTavernRegexRules(stRegexRules, parsed.rules);
+    const saved = writeStoredSillyTavernRegexRules(merged.nextRules);
+    setStRegexRules(saved);
+    const warnSuffix =
+      parsed.invalidWarnings.length > 0
+        ? ` Cảnh báo: ${parsed.invalidWarnings.length} rule không tương thích JS sẽ tự bỏ qua.`
+        : '';
+    const scriptTag = parsed.isScriptJson ? ' (nhận diện tệp Script / Tavern Helper)' : '';
+    onNotify?.(
+      `Đã nạp ${parsed.rules.length} rule Regex SillyTavern${scriptTag} (+${merged.addedCount} mới${merged.updatedCount > 0 ? `, cập nhật ${merged.updatedCount}` : ''}).${warnSuffix}`,
+    );
+    return true;
+  };
+
+  const handleImportStRegexFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      applyImportedStRegexJsonText(text);
+    };
+    reader.onerror = () => {
+      onNotify?.('Không thể đọc tệp JSON Regex đã chọn.', 'err');
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
+  const handleToggleStRegexEnabled = (ruleId: string) => {
+    const next = stRegexRules.map((r) =>
+      r.id === ruleId ? { ...r, enabled: !r.enabled } : r,
+    );
+    persistStRegexRules(next);
+  };
+
+  const handleOpenAddStRegex = () => {
+    setEditingStRegexId(null);
+    setStRegexPasteOpen(false);
+    setStRegexConfirmClearAll(false);
+    setStRegexDraft({
+      scriptName: '',
+      findRegex: '',
+      replaceString: '',
+      trimStringsText: '',
+      scope: 'display',
+      enabled: true,
+    });
+    setStRegexAddOpen((v) => !v);
+  };
+
+  const handleOpenEditStRegex = (rule: SillyTavernRegexRule) => {
+    if (editingStRegexId === rule.id) {
+      setEditingStRegexId(null);
+      return;
+    }
+    setStRegexAddOpen(false);
+    setStRegexPasteOpen(false);
+    setEditingStRegexId(rule.id);
+    setStRegexDraft({
+      scriptName: rule.scriptName,
+      findRegex: rule.findRegex,
+      replaceString: rule.replaceString,
+      trimStringsText: (rule.trimStrings || []).join('\n'),
+      scope: rule.scope,
+      enabled: rule.enabled,
+    });
+  };
+
+  const handleSaveStRegexDraft = (targetId: string | null) => {
+    const cleanName = stRegexDraft.scriptName.trim();
+    const rawFind = stRegexDraft.findRegex;
+    if (!cleanName) {
+      onNotify?.('Vui lòng nhập tên rule Regex (scriptName).', 'err');
+      return;
+    }
+    if (!rawFind.trim()) {
+      onNotify?.('Vui lòng nhập biểu thức findRegex.', 'err');
+      return;
+    }
+
+    const compiled = compileSillyTavernRegex(rawFind);
+    const trimStrings = stRegexDraft.trimStringsText
+      .split(/\r?\n/)
+      .filter((line) => line.length > 0);
+    const scopeFlags = buildPlacementFlagsForScope(stRegexDraft.scope);
+
+    if (targetId) {
+      const next = stRegexRules.map((r) =>
+        r.id === targetId
+          ? {
+              ...r,
+              scriptName: cleanName.slice(0, 120),
+              findRegex: rawFind,
+              replaceString: stRegexDraft.replaceString,
+              trimStrings,
+              enabled: stRegexDraft.enabled,
+              scope: stRegexDraft.scope,
+              placement: scopeFlags.placement,
+              markdownOnly: scopeFlags.markdownOnly,
+              promptOnly: scopeFlags.promptOnly,
+            }
+          : r,
+      );
+      setEditingStRegexId(null);
+      persistStRegexRules(
+        next,
+        compiled.regex
+          ? `Đã lưu rule Regex "${cleanName}".`
+          : `Đã lưu rule "${cleanName}" (cảnh báo: Regex không hợp lệ trong JS — sẽ tự bỏ qua khi chạy).`,
+      );
+      return;
+    }
+
+    const newRule: SillyTavernRegexRule = {
+      id: `st_regex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      scriptName: cleanName.slice(0, 120),
+      findRegex: rawFind,
+      replaceString: stRegexDraft.replaceString,
+      trimStrings,
+      enabled: stRegexDraft.enabled,
+      scope: stRegexDraft.scope,
+      placement: scopeFlags.placement,
+      markdownOnly: scopeFlags.markdownOnly,
+      promptOnly: scopeFlags.promptOnly,
+      importedAt: new Date().toISOString(),
+    };
+    setStRegexAddOpen(false);
+    persistStRegexRules(
+      [...stRegexRules, newRule],
+      compiled.regex
+        ? `Đã thêm rule Regex "${cleanName}".`
+        : `Đã thêm rule "${cleanName}" (cảnh báo: Regex không hợp lệ trong JS — sẽ tự bỏ qua khi chạy).`,
+    );
+  };
+
+  const handleDeleteStRegexRule = (ruleId: string) => {
+    const target = stRegexRules.find((r) => r.id === ruleId);
+    const next = stRegexRules.filter((r) => r.id !== ruleId);
+    if (editingStRegexId === ruleId) setEditingStRegexId(null);
+    persistStRegexRules(
+      next,
+      `Đã xóa rule Regex "${target?.scriptName || 'rule'}".`,
+    );
+  };
+
+  const handleClearAllStRegexRules = () => {
+    setStRegexConfirmClearAll(false);
+    setEditingStRegexId(null);
+    persistStRegexRules([], 'Đã xóa toàn bộ rule Regex SillyTavern.');
+  };
+
+  const handleExportStRegexRules = () => {
+    if (stRegexRules.length === 0) return;
+    const jsonText = exportSillyTavernRegexRulesToJson(stRegexRules);
+    const blob = new Blob([jsonText], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `SillyTavern_Regex_${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    onNotify?.(`Đã xuất ${stRegexRules.length} rule Regex SillyTavern (.json).`);
+  };
+
+  const stRegexStats = useMemo(() => {
+    let enabled = 0;
+    let display = 0;
+    let prompt = 0;
+    let invalid = 0;
+    for (const r of stRegexRules) {
+      const check = compileSillyTavernRegex(r.findRegex);
+      if (!check.regex) invalid += 1;
+      if (r.enabled) {
+        enabled += 1;
+        if (r.scope === 'display' || r.scope === 'both') display += 1;
+        if (r.scope === 'prompt' || r.scope === 'both') prompt += 1;
+      }
+    }
+    return { total: stRegexRules.length, enabled, display, prompt, invalid };
+  }, [stRegexRules]);
+
   const toggleExpandModule = (key: string) => {
     setConfirmDeleteId(null);
     setExpandedIds((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -1271,6 +1657,14 @@ export function PresetView({
         type="file"
         accept="application/json,.json"
         onChange={handleImportPresetFile}
+        className="hidden"
+      />
+      {/* Dedicated Hidden File Input cho Regex SillyTavern (.json) */}
+      <input
+        ref={stRegexFileInputRef}
+        type="file"
+        accept="application/json,.json"
+        onChange={handleImportStRegexFile}
         className="hidden"
       />
 
@@ -1337,7 +1731,19 @@ export function PresetView({
             </button>
             <button
               type="button"
-              onClick={onResetDefault}
+              onClick={handleDisableAllLegacyArkModules}
+              title="Tắt toàn bộ mô-đun P&P Ark lẻ tẻ, chỉ giữ lại 03. Chat History & 04. Đóng thẻ </chathistory>"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-amber-500/14 px-3 text-xs font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/32 transition-colors hover:bg-amber-500/24 hover:text-white active:scale-[0.985] whitespace-nowrap shrink-0"
+            >
+              <Power className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span>Tắt hết P&amp;P cũ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearArkPnpBackupBeforeSt();
+                onResetDefault();
+              }}
               className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-white/[0.055] px-3 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/[0.08] transition-colors hover:bg-white/[0.11] hover:text-white whitespace-nowrap shrink-0"
             >
               <RotateCcw className="h-3.5 w-3.5 shrink-0" />
@@ -1638,14 +2044,26 @@ export function PresetView({
               )}
             </div>
             {activeStSummary.pack && (
-              <button
-                type="button"
-                onClick={() => handleToggleActivateStPack(activeStSummary.pack!.id)}
-                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-white/[0.08] px-2.5 text-[11px] font-semibold text-slate-200 hover:bg-rose-500/25 hover:text-rose-100 transition-colors whitespace-nowrap"
-              >
-                <Power className="h-3 w-3 shrink-0" />
-                <span>Tắt Preset này</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {hasLkPrismMeta(activeStSummary.pack) && (
+                  <button
+                    type="button"
+                    onClick={() => setKgStudioPackId(activeStSummary.pack!.id)}
+                    className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-sky-500/22 px-2.5 text-[11px] font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/45 hover:bg-sky-500/32 transition-colors whitespace-nowrap"
+                  >
+                    <span aria-hidden="true">🪞</span>
+                    <span>Phòng Chiếu</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleToggleActivateStPack(activeStSummary.pack!.id)}
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-white/[0.08] px-2.5 text-[11px] font-semibold text-slate-200 hover:bg-rose-500/25 hover:text-rose-100 transition-colors whitespace-nowrap"
+                >
+                  <Power className="h-3 w-3 shrink-0" />
+                  <span>Tắt Preset này</span>
+                </button>
+              </div>
             )}
           </div>
 
@@ -1796,6 +2214,17 @@ export function PresetView({
 
                         {/* Pack Action Controls */}
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {hasLkPrismMeta(pack) && (
+                            <button
+                              type="button"
+                              onClick={() => setKgStudioPackId(pack.id)}
+                              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-sky-500/20 px-3 text-xs font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/45 transition-all hover:bg-sky-500/30 active:scale-[0.98] whitespace-nowrap"
+                            >
+                              <span aria-hidden="true">🪞</span>
+                              <span>Phòng Chiếu</span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => handleToggleActivateStPack(pack.id)}
@@ -2240,6 +2669,578 @@ export function PresetView({
                             })}
                           </div>
                         )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* SillyTavern Regex Manager (Bộ lọc & Biến đổi thẻ) */}
+      <div className="rounded-2xl bg-[#131d2f]/90 ring-1 ring-sky-400/20 shadow-[0_10px_28px_-18px_rgba(2,8,23,0.75)] overflow-hidden">
+        <div className="p-4 sm:p-5 space-y-3.5">
+          {/* Section Header + Quick Action Buttons */}
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/16 text-sky-300 ring-1 ring-inset ring-sky-400/30">
+                  <Filter className="h-3.5 w-3.5" />
+                </span>
+                <h3 className="text-sm font-bold tracking-tight text-slate-50">
+                  Regex SillyTavern (Bộ lọc &amp; Biến đổi thẻ)
+                </h3>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-400">
+                Nạp file Regex JSON, mảng nhiều rule, <code className="text-slate-300">extensions.regex_scripts</code> hoặc file <strong className="font-medium text-slate-200">Script JSON (Tavern Helper / Kính Giới)</strong>. Hỗ trợ <code className="text-sky-300/90">/pattern/flags</code>, <code className="text-sky-300/90">$1</code>, <code className="text-sky-300/90">{'{{match}}'}</code> và tự bật 2 rule lọc Kính Giới an toàn.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => stRegexFileInputRef.current?.click()}
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-sky-500/20 px-3 text-xs font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/40 transition-colors hover:bg-sky-500/28 active:scale-[0.985] whitespace-nowrap"
+              >
+                <FolderUp className="h-3.5 w-3.5 shrink-0" />
+                <span>Import tệp JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStRegexPasteOpen((v) => !v);
+                  setStRegexAddOpen(false);
+                  setStRegexConfirmClearAll(false);
+                }}
+                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium ring-1 ring-inset transition-colors whitespace-nowrap ${
+                  stRegexPasteOpen
+                    ? 'bg-sky-500/22 text-sky-100 ring-sky-400/40'
+                    : 'bg-white/[0.055] text-slate-200 ring-white/[0.09] hover:bg-white/[0.11]'
+                }`}
+              >
+                <span>{stRegexPasteOpen ? 'Ẩn ô dán' : 'Dán JSON'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenAddStRegex}
+                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold ring-1 ring-inset transition-colors whitespace-nowrap ${
+                  stRegexAddOpen
+                    ? 'bg-emerald-500/22 text-emerald-100 ring-emerald-400/40'
+                    : 'bg-white/[0.055] text-slate-200 ring-white/[0.09] hover:bg-white/[0.11]'
+                }`}
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0" />
+                <span>Thêm rule</span>
+              </button>
+              {stRegexRules.length > 0 && (
+                <button
+                  type="button"
+                  title="Xuất danh sách Regex (.json)"
+                  onClick={handleExportStRegexRules}
+                  className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl bg-white/[0.045] text-slate-300 ring-1 ring-inset ring-white/[0.08] transition-colors hover:bg-white/[0.1] hover:text-white"
+                >
+                  <FolderDown className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {stRegexRules.length > 0 &&
+                (stRegexConfirmClearAll ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleClearAllStRegexRules}
+                      className="min-h-[38px] rounded-xl bg-rose-500/28 px-3 text-xs font-semibold text-rose-100 ring-1 ring-inset ring-rose-400/45 hover:bg-rose-500/38 whitespace-nowrap"
+                    >
+                      Xác nhận xóa hết
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStRegexConfirmClearAll(false)}
+                      className="min-h-[38px] rounded-xl bg-white/[0.06] px-2.5 text-xs text-slate-300 hover:bg-white/[0.1]"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setStRegexConfirmClearAll(true)}
+                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-white/[0.045] px-3 text-xs font-medium text-slate-300 ring-1 ring-inset ring-white/[0.08] transition-colors hover:bg-rose-500/20 hover:text-rose-100 hover:ring-rose-400/35 whitespace-nowrap"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>Xóa tất cả</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+
+          {/* Regex Status Bar */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs ring-1 ring-inset ${
+              stRegexStats.enabled > 0
+                ? 'bg-sky-500/10 text-sky-100 ring-sky-400/30'
+                : 'bg-white/[0.03] text-slate-400 ring-white/[0.07]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 tabular-nums">
+              {stRegexStats.total > 0 ? (
+                <>
+                  <span className="font-semibold text-slate-100">
+                    Đang bật {stRegexStats.enabled}/{stRegexStats.total} rule Regex
+                  </span>
+                  <span className="text-slate-500" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-sky-200/90">
+                    {stRegexStats.display} Hiển thị
+                  </span>
+                  <span className="text-slate-500" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-amber-200/90">
+                    {stRegexStats.prompt} Gửi AI
+                  </span>
+                </>
+              ) : (
+                <span>
+                  Chưa nạp rule Regex SillyTavern nào · Bấm Import tệp JSON, Dán JSON hoặc + Thêm rule để bắt đầu.
+                </span>
+              )}
+            </div>
+            {stRegexStats.invalid > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/18 px-2 py-0.5 text-[11px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/35">
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                <span>{stRegexStats.invalid} rule lỗi cú pháp JS (tự bỏ qua)</span>
+              </span>
+            )}
+          </div>
+
+          {/* Paste SillyTavern Regex JSON Panel */}
+          {stRegexPasteOpen && (
+            <div className="space-y-2 rounded-xl bg-[#0a1220]/90 p-3 ring-1 ring-white/[0.08]">
+              <textarea
+                value={stRegexPasteText}
+                onChange={(e) => setStRegexPasteText(e.target.value)}
+                placeholder='Dán Regex JSON, mảng rule, extensions.regex_scripts, hoặc tệp Script JSON (Tavern Helper / Kính Giới) vào đây...'
+                rows={4}
+                className="w-full rounded-xl bg-[#070d18] p-2.5 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStRegexPasteText('');
+                    setStRegexPasteOpen(false);
+                  }}
+                  className="min-h-[34px] rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.1]"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!stRegexPasteText.trim()) {
+                      onNotify?.('Hãy dán mã JSON Regex trước khi nạp.', 'err');
+                      return;
+                    }
+                    if (applyImportedStRegexJsonText(stRegexPasteText)) {
+                      setStRegexPasteText('');
+                      setStRegexPasteOpen(false);
+                    }
+                  }}
+                  className="min-h-[34px] rounded-lg bg-sky-500/25 px-3.5 text-xs font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/35"
+                >
+                  Phân tích &amp; Nạp Regex
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Manual Add New Rule Form */}
+          {stRegexAddOpen && (
+            <div className="space-y-2.5 rounded-xl bg-[#0a1220]/95 p-3.5 ring-1 ring-emerald-400/30">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-emerald-200">
+                  Thêm rule Regex SillyTavern mới
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStRegexAddOpen(false)}
+                  aria-label="Đóng khung thêm rule"
+                  className="rounded p-1 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_160px]">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                    Tên rule (scriptName)
+                  </label>
+                  <input
+                    type="text"
+                    value={stRegexDraft.scriptName}
+                    onChange={(e) =>
+                      setStRegexDraft((prev) => ({
+                        ...prev,
+                        scriptName: e.target.value,
+                      }))
+                    }
+                    placeholder="VD: Ẩn thẻ <lk_mind>..."
+                    className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                    Phạm vi áp dụng
+                  </label>
+                  <select
+                    value={stRegexDraft.scope}
+                    onChange={(e) =>
+                      setStRegexDraft((prev) => ({
+                        ...prev,
+                        scope: e.target.value as SillyTavernRegexScope,
+                      }))
+                    }
+                    className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 text-xs text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                  >
+                    <option value="display">Hiển thị (placement [2])</option>
+                    <option value="prompt">Gửi AI (placement [1])</option>
+                    <option value="both">Cả hai (placement [1, 2])</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                  <label className="font-medium text-slate-400">
+                    Biểu thức tìm kiếm (findRegex)
+                  </label>
+                  {stRegexDraft.findRegex.trim() &&
+                    (() => {
+                      const check = compileSillyTavernRegex(
+                        stRegexDraft.findRegex,
+                      );
+                      return check.regex ? (
+                        <span className="text-emerald-300">
+                          Hợp lệ (/{check.normalizedFlags || ''})
+                        </span>
+                      ) : (
+                        <span className="text-amber-300">
+                          ⚠ {check.error}
+                        </span>
+                      );
+                    })()}
+                </div>
+                <input
+                  type="text"
+                  value={stRegexDraft.findRegex}
+                  onChange={(e) =>
+                    setStRegexDraft((prev) => ({
+                      ...prev,
+                      findRegex: e.target.value,
+                    }))
+                  }
+                  placeholder="/<lk_mind>[\s\S]*?<\/lk_mind>/gi"
+                  className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                  Chuỗi thay thế (replaceString — để trống để xóa/ẩn, hỗ trợ $1, $2, {'{{match}}'})
+                </label>
+                <textarea
+                  value={stRegexDraft.replaceString}
+                  onChange={(e) =>
+                    setStRegexDraft((prev) => ({
+                      ...prev,
+                      replaceString: e.target.value,
+                    }))
+                  }
+                  rows={2}
+                  placeholder="Để trống để ẩn hoàn toàn đoạn khớp, hoặc nhập chuỗi thay thế..."
+                  className="w-full rounded-lg bg-[#0d1729] p-2.5 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                  trimStrings (tùy chọn — mỗi chuỗi cần cắt bỏ trên 1 dòng)
+                </label>
+                <textarea
+                  value={stRegexDraft.trimStringsText}
+                  onChange={(e) =>
+                    setStRegexDraft((prev) => ({
+                      ...prev,
+                      trimStringsText: e.target.value,
+                    }))
+                  }
+                  rows={2}
+                  placeholder="<lk_mind>&#10;</lk_mind>"
+                  className="w-full rounded-lg bg-[#0d1729] p-2 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setStRegexAddOpen(false)}
+                  className="min-h-[34px] rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.1]"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveStRegexDraft(null)}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-500/25 px-3.5 text-xs font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-500/35"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>Lưu rule mới</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Imported / Created Regex Rules List */}
+          {stRegexRules.length > 0 && (
+            <div className="max-h-[440px] space-y-2 overflow-y-auto pr-0.5">
+              {stRegexRules.map((rule) => {
+                const isEditing = editingStRegexId === rule.id;
+                const compiled = compileSillyTavernRegex(rule.findRegex);
+                const isInvalidRegex = !compiled.regex;
+                const scopeMeta =
+                  rule.scope === 'prompt'
+                    ? {
+                        label: 'Gửi AI',
+                        cls: 'bg-amber-500/18 text-amber-200 ring-amber-400/30',
+                      }
+                    : rule.scope === 'both'
+                      ? {
+                          label: 'Cả hai',
+                          cls: 'bg-emerald-500/18 text-emerald-200 ring-emerald-400/30',
+                        }
+                      : {
+                          label: 'Hiển thị',
+                          cls: 'bg-sky-500/18 text-sky-200 ring-sky-400/30',
+                        };
+
+                return (
+                  <div
+                    key={rule.id}
+                    className={`rounded-xl ring-1 transition-colors overflow-hidden ${
+                      isInvalidRegex
+                        ? 'bg-[#1a1824]/85 ring-amber-400/35'
+                        : rule.enabled
+                          ? 'bg-[#101c30]/90 ring-white/[0.1]'
+                          : 'bg-[#0b1322]/75 ring-white/[0.06] opacity-75'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 px-3 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`truncate text-xs font-semibold ${
+                              rule.enabled ? 'text-slate-100' : 'text-slate-400'
+                            }`}
+                          >
+                            {rule.scriptName}
+                          </span>
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${scopeMeta.cls}`}
+                          >
+                            {scopeMeta.label}
+                          </span>
+                          {isInvalidRegex && (
+                            <span
+                              title={compiled.error}
+                              className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/35"
+                            >
+                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                              <span>Lỗi JS · Bỏ qua</span>
+                            </span>
+                          )}
+                        </div>
+                        {!isEditing && (
+                          <p className="mt-1 truncate font-mono text-[11px] text-slate-400">
+                            {rule.findRegex || '(trống)'}
+                            <span className="mx-1.5 text-slate-600">→</span>
+                            <span className="text-slate-500">
+                              {rule.replaceString
+                                ? rule.replaceString
+                                    .replace(/\s+/g, ' ')
+                                    .slice(0, 64)
+                                : '(ẩn / xóa bỏ)'}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Enable / Disable Toggle */}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={rule.enabled}
+                        aria-label={`${rule.enabled ? 'Tắt' : 'Bật'} rule ${rule.scriptName}`}
+                        onClick={() => handleToggleStRegexEnabled(rule.id)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                          rule.enabled ? 'bg-sky-500/85' : 'bg-slate-700/90'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                            rule.enabled ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+
+                      {/* Edit Button */}
+                      <button
+                        type="button"
+                        title="Sửa rule Regex"
+                        onClick={() => handleOpenEditStRegex(rule)}
+                        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset transition-colors ${
+                          isEditing
+                            ? 'bg-sky-500/22 text-sky-100 ring-sky-400/40'
+                            : 'bg-white/[0.04] text-slate-300 ring-white/[0.08] hover:bg-white/[0.1] hover:text-white'
+                        }`}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+
+                      {/* Delete Button */}
+                      <button
+                        type="button"
+                        title="Xóa rule Regex"
+                        onClick={() => handleDeleteStRegexRule(rule.id)}
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.04] text-slate-400 ring-1 ring-inset ring-white/[0.08] transition-colors hover:bg-rose-500/20 hover:text-rose-200"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Inline Rule Editor */}
+                    {isEditing && (
+                      <div className="border-t border-white/[0.07] bg-[#08101d]/90 p-3 space-y-2.5">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_160px]">
+                          <div>
+                            <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                              Tên rule (scriptName)
+                            </label>
+                            <input
+                              type="text"
+                              value={stRegexDraft.scriptName}
+                              onChange={(e) =>
+                                setStRegexDraft((prev) => ({
+                                  ...prev,
+                                  scriptName: e.target.value,
+                                }))
+                              }
+                              className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 text-xs text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                              Phạm vi áp dụng
+                            </label>
+                            <select
+                              value={stRegexDraft.scope}
+                              onChange={(e) =>
+                                setStRegexDraft((prev) => ({
+                                  ...prev,
+                                  scope: e.target.value as SillyTavernRegexScope,
+                                }))
+                              }
+                              className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 text-xs text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                            >
+                              <option value="display">Hiển thị (placement [2])</option>
+                              <option value="prompt">Gửi AI (placement [1])</option>
+                              <option value="both">Cả hai (placement [1, 2])</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                            <label className="font-medium text-slate-400">
+                              findRegex
+                            </label>
+                            {stRegexDraft.findRegex.trim() &&
+                              (() => {
+                                const check = compileSillyTavernRegex(
+                                  stRegexDraft.findRegex,
+                                );
+                                return check.regex ? (
+                                  <span className="text-emerald-300">
+                                    Hợp lệ (/{check.normalizedFlags || ''})
+                                  </span>
+                                ) : (
+                                  <span className="text-amber-300">
+                                    ⚠ {check.error}
+                                  </span>
+                                );
+                              })()}
+                          </div>
+                          <input
+                            type="text"
+                            value={stRegexDraft.findRegex}
+                            onChange={(e) =>
+                              setStRegexDraft((prev) => ({
+                                ...prev,
+                                findRegex: e.target.value,
+                              }))
+                            }
+                            className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 font-mono text-[11px] text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                            replaceString (hỗ trợ $1, $2, {'{{match}}'} — để trống để xóa/ẩn)
+                          </label>
+                          <textarea
+                            value={stRegexDraft.replaceString}
+                            onChange={(e) =>
+                              setStRegexDraft((prev) => ({
+                                ...prev,
+                                replaceString: e.target.value,
+                              }))
+                            }
+                            rows={3}
+                            className="w-full rounded-lg bg-[#0d1729] p-2.5 font-mono text-[11px] leading-relaxed text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                            trimStrings (mỗi chuỗi cần cắt bỏ trên 1 dòng)
+                          </label>
+                          <textarea
+                            value={stRegexDraft.trimStringsText}
+                            onChange={(e) =>
+                              setStRegexDraft((prev) => ({
+                                ...prev,
+                                trimStringsText: e.target.value,
+                              }))
+                            }
+                            rows={2}
+                            className="w-full rounded-lg bg-[#0d1729] p-2 font-mono text-[11px] text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+                          />
+                        </div>
+
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingStRegexId(null)}
+                            className="min-h-[34px] rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.1]"
+                          >
+                            Đóng
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveStRegexDraft(rule.id)}
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-sky-500/25 px-3 text-xs font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/35"
+                          >
+                            <Save className="h-3.5 w-3.5" />
+                            <span>Lưu thay đổi</span>
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -2999,6 +4000,21 @@ export function PresetView({
             </div>
           </div>
         </div>
+      )}
+
+      {kgStudioPack && hasLkPrismMeta(kgStudioPack) && (
+        <KinhGioiStudioModal
+          open={true}
+          onClose={() => setKgStudioPackId(null)}
+          pack={kgStudioPack}
+          onUpdatePack={(updater) => {
+            const nextPacks = stPacks.map((p) =>
+              p.id === kgStudioPack.id ? updater(p) : p,
+            );
+            persistStPacks(nextPacks, activeStPackId, { silent: true });
+          }}
+          onNotify={onNotify}
+        />
       )}
     </section>
   );

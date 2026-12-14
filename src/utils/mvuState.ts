@@ -15755,4 +15755,507 @@ export function resolveLatestDynamicStatusFromMvu(input: {
   return { label: '', source: 'none' };
 }
 
+export const LINEAR_TIMELINE_LOCK_DIRECTIVE =
+  '[QUY TẮC THỜI GIAN TUYẾN TÍNH BẮT BUỘC: Trước khi viết truyện hoặc cập nhật <mvu_state> / tiêu đề cảnh, BẮT BUỘC đối chiếu mốc thời gian của lượt liền trước và cộng đúng thời lượng vật lý của hành động (ví dụ: 20:30 diễn 30 phút -> 21:00; bước vào phòng chờ mất 5 phút -> 21:05). TUYỆT ĐỐI CẤM tự ý nhảy cóc nhiều giờ hoặc qua ngày hôm sau (như từ 21:00 nhảy lên 04:00 sáng) nếu người chơi không chủ động yêu cầu tua thời gian hoặc đi ngủ.]';
+
+export function buildLinearTimelineAnchorLine(currentTime: string): string {
+  const clean = String(currentTime || '').trim();
+  if (!clean) return '';
+  return `[Mốc thời gian hiện tại trước lượt này: ${clean} — chỉ được tịnh tiến theo đúng thời lượng hành động thực tế của lượt này]`;
+}
+
+interface TimelineCandidateResult {
+  full: string;
+  clockOnly: string;
+  dateOnly: string;
+  hasClock: boolean;
+}
+
+const EMPTY_TIMELINE_CANDIDATE: TimelineCandidateResult = {
+  full: '',
+  clockOnly: '',
+  dateOnly: '',
+  hasClock: false,
+};
+
+const TIMELINE_CLOCK_RE =
+  /(?:^|[^\d])((?:[01]?\d|2[0-3])\s*[:hH]\s*[0-5]\d(?:\s*(?:AM|PM|am|pm|SA|CH))?|(?:[01]?\d|2[0-3])\s*giờ(?:\s*[0-5]?\d(?:\s*phút)?)?|(?:1[0-2]|0?[1-9])\s*(?::\s*[0-5]\d)?\s*(?:AM|PM|am|pm))\b/;
+
+const TIMELINE_DATE_OR_PERIOD_RE =
+  /(?:ngày\s*\d+|thứ\s*(?:hai|ba|tư|năm|sáu|bảy|[2-7])|chủ\s*nhật|tháng\s*\d+|năm\s*\d+|day\s*\d+|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b|sáng|trưa|chiều|tối|đêm|khuya|hoàng\s*hôn|bình\s*minh|rạng\s*sáng|giờ\s*(?:tý|sửu|dần|mão|thìn|tỵ|ngọ|mùi|thân|dậu|tuất|hợi)|canh\s*(?:một|hai|ba|tư|năm|[1-5]))/i;
+
+const TIMELINE_PLACEHOLDER_RE =
+  /^(?:chưa\s*rõ|không\s*rõ|chưa\s*xác\s*định|chưa\s*có|n\/a|none|null|undefined|unknown|tbd|\?+|-+|—+|_+|\.+)$/i;
+
+const TIMELINE_SKIP_OBJECT_KEYS_RE =
+  /(?:updated_?at|created_?at|imported_?at|saved_?at|last_?updated|birth|dob|ngay_?sinh|age|tuoi|tuổi|deadline|cooldown|duration|play_?time|elapsed|eta|history|logs?|events?|past_?events?|milestones?|news|messages?|chats?|transactions?|schedule|episodes?|matches?|npcs?|characters?|inventory|skills?|items?|quests?|tasks?|albums?|songs?|movies?|works?|novels?|games?|relationships?|portraits?|rumors?|comments?|posts?)/i;
+
+const TIMELINE_TIME_KEY_RE =
+  /^(?:current_?time|world_?time|real_?world_?time|game_?time|date_?time|story_?time|in_?game_?time|scene_?time|thoi_?gian|thời\s*gian|clock|time|gio|giờ|moc_?thoi_?gian|mốc\s*thời\s*gian|ngay_?gio|ngày\s*giờ)$/i;
+
+const TIMELINE_DATE_KEY_RE =
+  /^(?:current_?date|world_?date|story_?date|date|ngay|ngày|calendar|lich|lịch|day|weekday|thu|thứ|year_?month|nien_?lich|niên\s*lịch)$/i;
+
+const TIMELINE_PERIOD_KEY_RE =
+  /^(?:time_?of_?day|period|phase|buoi|buổi|canh_?gio|canh\s*giờ|day_?period)$/i;
+
+function sanitizeTimelineText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let text = raw
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[*_`~#]+/g, '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  text = text
+    .replace(/^[\s:：\-–—|·•[\](){}【】「」『』⏰🕒🕓🕔🕕🕖🕗🕘🕙🕚🕛🕐🕑⌛⏳🕰️📅🗓️]+/, '')
+    .replace(/[\s:：\-–—|·•[\](){}【】「」『』,;.]+$/, '')
+    .trim();
+  if (!text || TIMELINE_PLACEHOLDER_RE.test(text)) return '';
+  if (text.length > 96) {
+    const parts = text
+      .split(/\s*[|·•—–]\s*/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const matchingPart =
+      parts.find((p) => TIMELINE_CLOCK_RE.test(p)) ||
+      parts.find((p) => TIMELINE_DATE_OR_PERIOD_RE.test(p));
+    if (matchingPart && matchingPart.length <= 96) {
+      text = matchingPart;
+    } else {
+      return '';
+    }
+  }
+  return text;
+}
+
+function hasExplicitTimelineClock(text: string): boolean {
+  if (!text) return false;
+  if (/(?:tỷ\s*số|tỉ\s*số|tỷ\s*lệ|tỉ\s*lệ|score|ratio)/i.test(text)) {
+    return false;
+  }
+  return TIMELINE_CLOCK_RE.test(text);
+}
+
+function extractClockMatch(text: string): string {
+  if (!hasExplicitTimelineClock(text)) return '';
+  const m = text.match(TIMELINE_CLOCK_RE);
+  return m?.[1]?.replace(/\s+/g, ' ').trim() || '';
+}
+
+function combineDateAndClock(datePart: string, timePart: string): string {
+  const cleanDate = sanitizeTimelineText(datePart);
+  const cleanTime = sanitizeTimelineText(timePart);
+  if (cleanDate && cleanTime) {
+    const normDate = cleanDate.toLowerCase();
+    const normTime = cleanTime.toLowerCase();
+    if (normTime.includes(normDate)) return cleanTime;
+    if (normDate.includes(normTime)) return cleanDate;
+    return `${cleanDate} · ${cleanTime}`;
+  }
+  return cleanTime || cleanDate;
+}
+
+function walkObjectForTimeline(
+  obj: unknown,
+  depth = 0,
+  acc: {
+    clockFull: string[];
+    timeOther: string[];
+    dates: string[];
+    periods: string[];
+  } = { clockFull: [], timeOther: [], dates: [], periods: [] },
+): {
+  clockFull: string[];
+  timeOther: string[];
+  dates: string[];
+  periods: string[];
+} {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || depth > 4) {
+    return acc;
+  }
+  const record = obj as Record<string, unknown>;
+  for (const [key, value] of Object.entries(record)) {
+    if (TIMELINE_SKIP_OBJECT_KEYS_RE.test(key)) continue;
+    if (typeof value === 'string') {
+      const cleaned = sanitizeTimelineText(value);
+      if (!cleaned) continue;
+      if (TIMELINE_TIME_KEY_RE.test(key)) {
+        if (hasExplicitTimelineClock(cleaned)) {
+          acc.clockFull.push(cleaned);
+        } else if (TIMELINE_DATE_OR_PERIOD_RE.test(cleaned)) {
+          acc.timeOther.push(cleaned);
+        }
+      } else if (TIMELINE_DATE_KEY_RE.test(key)) {
+        if (hasExplicitTimelineClock(cleaned)) {
+          acc.clockFull.push(cleaned);
+        } else {
+          acc.dates.push(cleaned);
+        }
+      } else if (TIMELINE_PERIOD_KEY_RE.test(key)) {
+        acc.periods.push(cleaned);
+      }
+    } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+      walkObjectForTimeline(value, depth + 1, acc);
+    }
+  }
+  return acc;
+}
+
+function finalizeObjectTimelineResult(acc: {
+  clockFull: string[];
+  timeOther: string[];
+  dates: string[];
+  periods: string[];
+}): TimelineCandidateResult {
+  const bestClockFull = acc.clockFull[0] || '';
+  const bestDate = acc.dates[0] || '';
+  const bestPeriod = acc.periods[0] || '';
+  const bestTimeOther = acc.timeOther[0] || '';
+
+  if (bestClockFull) {
+    const full = combineDateAndClock(bestDate, bestClockFull);
+    return {
+      full,
+      clockOnly: extractClockMatch(bestClockFull),
+      dateOnly: bestDate,
+      hasClock: true,
+    };
+  }
+  if (bestTimeOther) {
+    const full = combineDateAndClock(bestDate, bestTimeOther);
+    return {
+      full,
+      clockOnly: '',
+      dateOnly: bestDate,
+      hasClock: false,
+    };
+  }
+  if (bestDate) {
+    const full = bestPeriod ? combineDateAndClock(bestDate, bestPeriod) : bestDate;
+    return {
+      full,
+      clockOnly: '',
+      dateOnly: bestDate,
+      hasClock: false,
+    };
+  }
+  if (bestPeriod) {
+    return {
+      full: bestPeriod,
+      clockOnly: '',
+      dateOnly: '',
+      hasClock: false,
+    };
+  }
+  return EMPTY_TIMELINE_CANDIDATE;
+}
+
+function extractTimeFromRawMvuBlocks(assistantText: string): TimelineCandidateResult {
+  if (!assistantText) return EMPTY_TIMELINE_CANDIDATE;
+  const blockMatches = Array.from(
+    assistantText.matchAll(
+      /<(?:mvu_state|UpdateVariable)\b[^>]*>([\s\S]*?)<\/(?:mvu_state|UpdateVariable)>/gi,
+    ),
+  );
+  for (let i = blockMatches.length - 1; i >= 0; i--) {
+    const rawBlock = (blockMatches[i]?.[1] || '').trim();
+    if (!rawBlock) continue;
+    const jsonStart = rawBlock.indexOf('{');
+    const jsonEnd = rawBlock.lastIndexOf('}');
+    if (jsonStart !== -1 && jsonEnd > jsonStart) {
+      const candidateJson = rawBlock.slice(jsonStart, jsonEnd + 1);
+      try {
+        const parsed = JSON.parse(candidateJson);
+        const res = finalizeObjectTimelineResult(walkObjectForTimeline(parsed));
+        if (res.full) return res;
+      } catch {
+        // Fallback to direct key-value extraction if JSON block was truncated
+      }
+    }
+    const kvAcc = {
+      clockFull: [] as string[],
+      timeOther: [] as string[],
+      dates: [] as string[],
+      periods: [] as string[],
+    };
+    const kvRegex = /"([^"\\]{1,40})"\s*:\s*"([^"\\]{1,96})"/g;
+    let m: RegExpExecArray | null;
+    while ((m = kvRegex.exec(rawBlock)) !== null) {
+      const k = m[1];
+      const v = sanitizeTimelineText(m[2]);
+      if (!v || TIMELINE_SKIP_OBJECT_KEYS_RE.test(k)) continue;
+      if (TIMELINE_TIME_KEY_RE.test(k)) {
+        if (hasExplicitTimelineClock(v)) kvAcc.clockFull.push(v);
+        else if (TIMELINE_DATE_OR_PERIOD_RE.test(v)) kvAcc.timeOther.push(v);
+      } else if (TIMELINE_DATE_KEY_RE.test(k)) {
+        if (hasExplicitTimelineClock(v)) kvAcc.clockFull.push(v);
+        else kvAcc.dates.push(v);
+      } else if (TIMELINE_PERIOD_KEY_RE.test(k)) {
+        kvAcc.periods.push(v);
+      }
+    }
+    const kvRes = finalizeObjectTimelineResult(kvAcc);
+    if (kvRes.full) return kvRes;
+  }
+  return EMPTY_TIMELINE_CANDIDATE;
+}
+
+function extractTimeFromMvuSnapshot(
+  snapshot: MvuSnapshot | null | undefined,
+): TimelineCandidateResult {
+  if (!snapshot || typeof snapshot !== 'object') return EMPTY_TIMELINE_CANDIDATE;
+  return finalizeObjectTimelineResult(walkObjectForTimeline(snapshot));
+}
+
+function extractTimeFromStatusOrHeaderText(rawText: string): TimelineCandidateResult {
+  if (!rawText) return EMPTY_TIMELINE_CANDIDATE;
+
+  // Strip non-narrative / hidden tags so we only inspect status headers and visible text
+  const cleanedSource = rawText
+    .replace(/<(?:mvu_state|UpdateVariable|scene_audit|lk_choices|story_image_prompts|style|script)\b[^>]*>[\s\S]*?<\/(?:mvu_state|UpdateVariable|scene_audit|lk_choices|story_image_prompts|style|script)>/gi, '\n');
+
+  // Inspect explicit status blocks (<lk_status>, <status>, <hud>, <time>) first, then full text
+  const statusBlocks = Array.from(
+    cleanedSource.matchAll(/<(?:lk_status|status|hud|time|scene_header)\b[^>]*>([\s\S]*?)<\/(?:lk_status|status|hud|time|scene_header)>/gi),
+  ).map((m) => m[1] || '');
+
+  const searchRegions =
+    statusBlocks.length > 0
+      ? [statusBlocks[statusBlocks.length - 1], cleanedSource]
+      : [cleanedSource];
+
+  for (const region of searchRegions) {
+    const plain = region.replace(/<[^>]+>/g, '\n');
+    const lines = plain
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    let lastClockCandidate = '';
+    let lastDateCandidate = '';
+    let lastLabeledNonClock = '';
+
+    for (const line of lines) {
+      if (line.length > 220) continue;
+
+      // 1. Labeled time/date markers (emoji or explicit Vietnamese/English label)
+      const clockEmojiMatches = Array.from(
+        line.matchAll(/(?:⏰|🕒|🕓|🕔|🕕|🕖|🕗|🕘|🕙|🕚|🕛|🕐|🕑|⌛|⏳|🕰️?)\s*([^|\n•·【】\[\]<>]{2,76})/g),
+      );
+      for (const m of clockEmojiMatches) {
+        const val = sanitizeTimelineText(m[1]);
+        if (!val) continue;
+        if (hasExplicitTimelineClock(val)) {
+          lastClockCandidate = val;
+        } else if (TIMELINE_DATE_OR_PERIOD_RE.test(val)) {
+          lastLabeledNonClock = val;
+        }
+      }
+
+      const dateEmojiMatches = Array.from(
+        line.matchAll(/(?:📅|🗓️?)\s*([^|\n•·【】\[\]<>]{2,76})/g),
+      );
+      for (const m of dateEmojiMatches) {
+        const val = sanitizeTimelineText(m[1]);
+        if (!val) continue;
+        if (hasExplicitTimelineClock(val)) {
+          lastClockCandidate = val;
+        } else if (TIMELINE_DATE_OR_PERIOD_RE.test(val)) {
+          lastDateCandidate = val;
+        }
+      }
+
+      const labeledMatches = Array.from(
+        line.matchAll(
+          /(?:^|[|•·\[\(【]\s*)(?:Thời\s*gian|Mốc\s*thời\s*gian|Giờ\s*hiện\s*tại|Ngày\s*giờ|Niên\s*lịch|Canh\s*giờ|Time|Date\s*&\s*Time|Clock)\s*[:：]\s*([^|\n•·【】\[\]<>]{2,76})/gi,
+        ),
+      );
+      for (const m of labeledMatches) {
+        const val = sanitizeTimelineText(m[1]);
+        if (!val) continue;
+        if (hasExplicitTimelineClock(val)) {
+          lastClockCandidate = val;
+        } else if (TIMELINE_DATE_OR_PERIOD_RE.test(val)) {
+          lastLabeledNonClock = val;
+        }
+      }
+
+      const dateLabelMatches = Array.from(
+        line.matchAll(
+          /(?:^|[|•·\[\(【]\s*)(?:Ngày|Lịch|Date)\s*[:：]\s*([^|\n•·【】\[\]<>]{2,64})/gi,
+        ),
+      );
+      for (const m of dateLabelMatches) {
+        const val = sanitizeTimelineText(m[1]);
+        if (!val) continue;
+        if (hasExplicitTimelineClock(val)) {
+          lastClockCandidate = val;
+        } else if (TIMELINE_DATE_OR_PERIOD_RE.test(val)) {
+          lastDateCandidate = val;
+        }
+      }
+
+      // 2. Bracketed or short scene header lines containing an explicit HH:MM clock
+      const isDialogueLine =
+        /^["“”'‘’「『—–-]/.test(line) || /["“”「『][^"“”」』]*\d{1,2}[:hH]\d{2}[^"“”」』]*["“”」』]/.test(line);
+      if (!isDialogueLine && line.length <= 120 && hasExplicitTimelineClock(line)) {
+        const bracketMatch = line.match(/[【\[]([^】\]]{3,84})[】\]]/);
+        const rawSegment = bracketMatch ? bracketMatch[1] : line;
+        const segments = rawSegment
+          .split(/\s*[|｜]\s*/)
+          .map((s) => sanitizeTimelineText(s))
+          .filter(Boolean);
+        const clockSeg = segments.find((s) => hasExplicitTimelineClock(s));
+        const dateSeg = segments.find(
+          (s) => s !== clockSeg && TIMELINE_DATE_OR_PERIOD_RE.test(s),
+        );
+        if (clockSeg) {
+          lastClockCandidate = dateSeg
+            ? combineDateAndClock(dateSeg, clockSeg)
+            : clockSeg;
+        }
+      }
+    }
+
+    if (lastClockCandidate) {
+      const full = combineDateAndClock(lastDateCandidate, lastClockCandidate);
+      return {
+        full,
+        clockOnly: extractClockMatch(lastClockCandidate),
+        dateOnly: lastDateCandidate,
+        hasClock: true,
+      };
+    }
+    if (lastLabeledNonClock) {
+      const full = combineDateAndClock(lastDateCandidate, lastLabeledNonClock);
+      return {
+        full,
+        clockOnly: '',
+        dateOnly: lastDateCandidate,
+        hasClock: false,
+      };
+    }
+    if (lastDateCandidate) {
+      return {
+        full: lastDateCandidate,
+        clockOnly: '',
+        dateOnly: lastDateCandidate,
+        hasClock: false,
+      };
+    }
+  }
+
+  return EMPTY_TIMELINE_CANDIDATE;
+}
+
+function mergeTimelineCandidates(
+  primary: TimelineCandidateResult,
+  secondary: TimelineCandidateResult,
+): TimelineCandidateResult {
+  if (primary.hasClock) {
+    if (!primary.dateOnly && secondary.dateOnly) {
+      return {
+        ...primary,
+        full: combineDateAndClock(secondary.dateOnly, primary.full),
+        dateOnly: secondary.dateOnly,
+      };
+    }
+    return primary;
+  }
+  if (secondary.hasClock) {
+    if (!secondary.dateOnly && (primary.dateOnly || primary.full)) {
+      const dateHint = primary.dateOnly || primary.full;
+      return {
+        ...secondary,
+        full: combineDateAndClock(dateHint, secondary.full),
+        dateOnly: dateHint,
+      };
+    }
+    return secondary;
+  }
+  return primary.full ? primary : secondary;
+}
+
+/**
+ * Trích xuất mốc thời gian gần nhất (`currentTime`) từ `<mvu_state>` hoặc dòng
+ * tiêu đề thời gian / HUD / `<lk_status>` của lượt trước trong lịch sử.
+ * Ưu tiên dữ liệu tươi nhất ở lượt liền trước (`turnIndex - 1`) để tránh bị mốc
+ * MVU cũ đè lên mốc thời gian vừa cập nhật ở Preset SillyTavern (như Kính Giới).
+ */
+export function resolveLatestTimelineAnchor(input: {
+  turns?: Turn[] | null;
+  turnIndex: number;
+  resolvedMvu?: {
+    snapshot: MvuSnapshot | null;
+    sourcePageIndex: number;
+  } | null;
+  workingScratchpad?: string | null;
+  fallbackClockLabel?: string | null;
+}): string {
+  const safeTurns = Array.isArray(input.turns) ? input.turns : [];
+  const prevIndex = input.turnIndex - 1;
+
+  if (prevIndex >= 0 && safeTurns.length > 0) {
+    const resolvedMvu =
+      input.resolvedMvu !== undefined
+        ? input.resolvedMvu
+        : resolveMvuSnapshotForPage({
+            turns: safeTurns,
+            pageIndex: Math.min(prevIndex, safeTurns.length - 1),
+          });
+    const mvuSourcePage = resolvedMvu?.sourcePageIndex ?? -1;
+    const mvuSnapCandidate = extractTimeFromMvuSnapshot(resolvedMvu?.snapshot);
+
+    const minScanIdx = Math.max(0, prevIndex - 5);
+    let fallbackNonClock = '';
+
+    for (let idx = Math.min(prevIndex, safeTurns.length - 1); idx >= minScanIdx; idx--) {
+      const assistantText = safeTurns[idx]?.assistant || '';
+      const rawMvuCand = extractTimeFromRawMvuBlocks(assistantText);
+      const headerCand = extractTimeFromStatusOrHeaderText(assistantText);
+
+      let pageBest = mergeTimelineCandidates(rawMvuCand, headerCand);
+      if (mvuSourcePage === idx && mvuSnapCandidate.full) {
+        pageBest = mergeTimelineCandidates(
+          rawMvuCand.hasClock ? rawMvuCand : mvuSnapCandidate,
+          pageBest,
+        );
+      }
+
+      if (pageBest.hasClock && pageBest.full) {
+        return pageBest.full;
+      }
+      if (!fallbackNonClock && pageBest.full) {
+        fallbackNonClock = pageBest.full;
+      }
+    }
+
+    // If none of the recent 6 turns had an explicit clock in text, check carried-forward MVU snapshot
+    if (mvuSnapCandidate.hasClock && mvuSnapCandidate.full) {
+      return mvuSnapCandidate.full;
+    }
+    if (fallbackNonClock) {
+      return fallbackNonClock;
+    }
+    if (mvuSnapCandidate.full) {
+      return mvuSnapCandidate.full;
+    }
+  } else if (safeTurns[0]?.mvuState) {
+    const t0Snap = extractTimeFromMvuSnapshot(safeTurns[0].mvuState);
+    if (t0Snap.full) return t0Snap.full;
+  }
+
+  if (input.workingScratchpad) {
+    const padCand = extractTimeFromStatusOrHeaderText(input.workingScratchpad);
+    if (padCand.full) return padCand.full;
+  }
+
+  const fallbackClock = sanitizeTimelineText(input.fallbackClockLabel);
+  if (fallbackClock) return fallbackClock;
+
+  return '';
+}
+
+
 

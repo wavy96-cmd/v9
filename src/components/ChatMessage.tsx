@@ -1,4 +1,14 @@
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   ChevronDown,
@@ -28,6 +38,13 @@ import {
   sanitizeFateUiSpeakerTokens,
   stripHiddenSceneAuditTags,
 } from '../utils/saveParser';
+import {
+  applySillyTavernRegexRules,
+  getSillyTavernRegexVersion,
+  hasActiveLkpDisplayRegexRules,
+  hasLkpHtmlMarkup,
+  subscribeSillyTavernRegexRules,
+} from '../utils/sillyTavernPreset';
 import { StoryBeatImageCard } from './StoryBeatImageCard';
 import {
   FateUiRenderer,
@@ -52,9 +69,9 @@ const INNER_THOUGHT_HEADER_RE =
 const PARALLEL_WORLD_HEADER_RE =
   /^\s*(?:#{1,6}\s*)?(?:[*_~`>\s]*)(?:[\p{Extended_Pictographic}\uFE0F\s]*)?(?:(?:\*{1,2})?\[\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn)(?:\s*[^\]]{0,36})?\s*\](?:\*{1,2})?|(?:\*{1,2}|#{1,4}\s*)\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn)(?:\*{1,2})?)\s*[:：\-–—]?\s*(.*)$/iu;
 const HUD_OR_BLOCK_BOUNDARY_RE =
-  /^\s*(?:[-*_]{3,}\s*$|═{3,}|─{3,}|━{3,}|(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|\[\s*(?:EIDOLON|KAIRO|EA\s*SPORTS|THÁI\s*SƠ|KHỞI\s*ĐIỂM|REAL\s*WORLD|HOÀNG\s*THIÊN|MINH\s*KÍNH|TRÙNG\s*SÀO|TYCOON|KHÁC\s*BIỆT|BẢNG\s*TRẠNG\s*THÁI|HUD|Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:mvu_state|UpdateVariable|JSONPatch|lk_choices|wave_mind|wave_parallel|parallel_world|inner_thought|visual_memory|story_image_prompts)\b)/iu;
+  /^\s*(?:[-*_]{3,}\s*$|═{3,}|─{3,}|━{3,}|(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|\[\s*(?:EIDOLON|KAIRO|EA\s*SPORTS|THÁI\s*SƠ|KHỞI\s*ĐIỂM|REAL\s*WORLD|HOÀNG\s*THIÊN|MINH\s*KÍNH|TRÙNG\s*SÀO|TYCOON|KHÁC\s*BIỆT|BẢNG\s*TRẠNG\s*THÁI|HUD|Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:mvu_state|UpdateVariable|JSONPatch|lk_choices|wave_mind|wave_parallel|parallel_world|inner_thought|lk_mind|lk_review|visual_memory|story_image_prompts)\b)/iu;
 const STRICT_NON_DIVIDER_BOUNDARY_RE =
-  /^\s*(?:(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|\[\s*(?:EIDOLON|KAIRO|EA\s*SPORTS|THÁI\s*SƠ|KHỞI\s*ĐIỂM|REAL\s*WORLD|HOÀNG\s*THIÊN|MINH\s*KÍNH|TRÙNG\s*SÀO|TYCOON|KHÁC\s*BIỆT|BẢNG\s*TRẠNG\s*THÁI|HUD|Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:mvu_state|UpdateVariable|JSONPatch|lk_choices|wave_mind|wave_parallel|parallel_world|inner_thought|visual_memory|story_image_prompts)\b)/iu;
+  /^\s*(?:(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|\[\s*(?:EIDOLON|KAIRO|EA\s*SPORTS|THÁI\s*SƠ|KHỞI\s*ĐIỂM|REAL\s*WORLD|HOÀNG\s*THIÊN|MINH\s*KÍNH|TRÙNG\s*SÀO|TYCOON|KHÁC\s*BIỆT|BẢNG\s*TRẠNG\s*THÁI|HUD|Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:mvu_state|UpdateVariable|JSONPatch|lk_choices|wave_mind|wave_parallel|parallel_world|inner_thought|lk_mind|lk_review|visual_memory|story_image_prompts)\b)/iu;
 const DIVIDER_ONLY_LINE_RE = /^\s*(?:[-*_]{3,}|═{3,}|─{3,}|━{3,})\s*$/;
 
 function cleanExtractedParallelBody(rawBody: string): string {
@@ -203,11 +220,1194 @@ const IS_COMPACT_MOBILE_VIEWPORT =
 const STORY_PROSE_CONTAINER_CLASS =
   'min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[15.5px] sm:text-[16px] leading-[1.82] text-slate-200/95 selection:bg-sky-400/25';
 
-const SKIP_CODE_TAGS: ReadonlySet<string> = new Set(['code']);
+const SKIP_CODE_TAGS: ReadonlySet<string> = new Set(['code', 'rt', 'rp']);
 const SKIP_CODE_AND_BUTTON_TAGS: ReadonlySet<string> = new Set([
   'code',
   'button',
+  'rt',
+  'rp',
 ]);
+
+// ============================================================================
+// Kính Giới V2.1 (lkp-*) Safe HTML/CSS Renderer, SmartTheme :root Vars & Actions
+// ============================================================================
+
+const SMART_THEME_STYLE_ID = 'ark-st-smarttheme-vars';
+const LKP_CHOICE_MODE_STORAGE_KEY = 'ark_lite_lkp_choice_mode_v1';
+type LkpChoiceMode = 'send' | 'fill';
+
+function ensureSmartThemeRootVars(): void {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById(SMART_THEME_STYLE_ID)) return;
+  const styleEl = document.createElement('style');
+  styleEl.id = SMART_THEME_STYLE_ID;
+  styleEl.textContent = `:root {
+  --SmartThemeBodyColor: #e2e8f0;
+  --SmartThemeEmColor: #cbd5e1;
+  --SmartThemeUnderlineColor: #7dd3fc;
+  --SmartThemeQuoteColor: #93c5fd;
+  --SmartThemeBlurTintColor: rgba(15, 23, 42, 0.88);
+  --SmartThemeChatTintColor: rgba(15, 23, 42, 0.78);
+  --SmartThemeUserMesBlurTintColor: rgba(30, 41, 59, 0.72);
+  --SmartThemeBotMesBlurTintColor: rgba(15, 23, 42, 0.85);
+  --SmartThemeBorderColor: rgba(148, 163, 184, 0.22);
+  --SmartThemeShadowColor: rgba(2, 6, 23, 0.55);
+}
+:where(.lkp-render-root) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+:where(.lkp-render-root .lkp-w) {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+:where(.lkp-render-root button[data-lkp-send]),
+:where(.lkp-render-root button[data-lkp-cmode]) {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+:where(.lkp-render-root button[data-lkp-send][data-lkp-done="1"]) {
+  opacity: 0.72;
+  outline: 1px solid rgba(56, 189, 248, 0.48);
+}
+:where(.lkp-render-root .ark-ui-island),
+:where(.lkp-render-root .ark-ui-island p),
+:where(.lkp-render-root .ark-ui-island div),
+:where(.lkp-render-root .ark-ui-island summary),
+:where(.lkp-render-root .ark-ui-island li) {
+  text-indent: 0;
+}`;
+  document.head.appendChild(styleEl);
+}
+
+const LKP_FORBIDDEN_SUBTREE_TAGS: ReadonlySet<string> = new Set([
+  'script',
+  'iframe',
+  'frame',
+  'frameset',
+  'object',
+  'embed',
+  'applet',
+  'base',
+  'link',
+  'meta',
+  'form',
+  'input',
+  'textarea',
+  'select',
+  'option',
+  'audio',
+  'video',
+  'source',
+  'track',
+  'portal',
+  'noscript',
+  'template',
+  'foreignobject',
+]);
+
+const LKP_ALLOWED_TAGS: ReadonlySet<string> = new Set([
+  'div',
+  'span',
+  'p',
+  'br',
+  'hr',
+  'section',
+  'article',
+  'header',
+  'footer',
+  'main',
+  'aside',
+  'nav',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'blockquote',
+  'pre',
+  'code',
+  'ul',
+  'ol',
+  'li',
+  'dl',
+  'dt',
+  'dd',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'caption',
+  'colgroup',
+  'col',
+  'figure',
+  'figcaption',
+  'details',
+  'summary',
+  'button',
+  'label',
+  'progress',
+  'meter',
+  'mark',
+  'small',
+  'sub',
+  'sup',
+  'strong',
+  'b',
+  'em',
+  'i',
+  'u',
+  's',
+  'del',
+  'ins',
+  'q',
+  'cite',
+  'abbr',
+  'time',
+  'kbd',
+  'var',
+  'ruby',
+  'rt',
+  'rp',
+  'rb',
+  'rtc',
+  'wbr',
+  'a',
+  'img',
+  'style',
+  'svg',
+  'path',
+  'circle',
+  'rect',
+  'line',
+  'polyline',
+  'polygon',
+  'ellipse',
+  'g',
+  'defs',
+  'lineargradient',
+  'radialgradient',
+  'stop',
+  'use',
+  'symbol',
+  'title',
+]);
+
+const LKP_ALLOWED_ATTRS: ReadonlySet<string> = new Set([
+  'class',
+  'id',
+  'style',
+  'title',
+  'dir',
+  'lang',
+  'role',
+  'tabindex',
+  'open',
+  'disabled',
+  'type',
+  'value',
+  'name',
+  'colspan',
+  'rowspan',
+  'scope',
+  'headers',
+  'alt',
+  'width',
+  'height',
+  'loading',
+  'decoding',
+  'href',
+  'src',
+  'target',
+  'rel',
+  'viewbox',
+  'fill',
+  'stroke',
+  'stroke-width',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'stroke-dasharray',
+  'stroke-dashoffset',
+  'd',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+  'x',
+  'y',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'points',
+  'transform',
+  'opacity',
+  'fill-opacity',
+  'stroke-opacity',
+  'xmlns',
+  'preserveaspectratio',
+  'offset',
+  'stop-color',
+  'stop-opacity',
+  'gradientunits',
+  'gradienttransform',
+  'min',
+  'max',
+]);
+
+const LKP_SKIP_PROSE_TEXT_TAGS: ReadonlySet<string> = new Set([
+  'style',
+  'pre',
+  'code',
+  'button',
+  'summary',
+  'rt',
+  'rp',
+  'svg',
+  'title',
+]);
+
+const LKP_BLOCK_BOUNDARY_TAGS: ReadonlySet<string> = new Set([
+  'style',
+  'div',
+  'details',
+  'section',
+  'article',
+  'header',
+  'footer',
+  'main',
+  'aside',
+  'nav',
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'blockquote',
+  'pre',
+  'ul',
+  'ol',
+  'dl',
+  'table',
+  'figure',
+  'hr',
+]);
+
+const LKP_PROSE_SHELL_CLASS_RE =
+  /\b(?:lkp-w|lkp-paper|lkp-folio|lkp-prose|lkp-story|lkp-body|lkp-content|lkp-main|lkp-text|lkp-chapter|lkp-scene|lkp-narrative|lkp-stage|lkp-wrap|lkp-inner|lkp-page|lkp-frame)\b/i;
+const LKP_WIDGET_CLASS_RE =
+  /\b(?:lkp-status|lkp-ccard|lkp-ch-wrap|lkp-mind|lkp-cot-box|lkp-hud|lkp-card|lkp-bar|lkp-grid|lkp-hdr|lkp-hd|lkp-ft|lkp-nav|lkp-parallel|lkp-panel|lkp-badge|lkp-tag|lkp-chip|lkp-row|lkp-col|lkp-stat|lkp-meter|lkp-btn|lkp-choice)\b/i;
+const LKP_WIDGET_TAGS: ReadonlySet<string> = new Set([
+  'details',
+  'summary',
+  'button',
+  'table',
+  'pre',
+  'code',
+  'style',
+  'svg',
+  'header',
+  'footer',
+  'nav',
+  'aside',
+]);
+const LKP_PROSE_SHELL_TAGS: ReadonlySet<string> = new Set([
+  'div',
+  'section',
+  'article',
+  'main',
+]);
+
+type LkpFateBlockList = Extract<StoryFateUiSegment, { kind: 'fate_ui' }>['blocks'];
+
+interface LkpCompiledDisplayResult {
+  html: string;
+  hasCotBox: boolean;
+  fateBlocks: LkpFateBlockList[];
+}
+
+const LKP_HTML_CACHE_MAX = 36;
+const lkpHtmlCache = new Map<string, LkpCompiledDisplayResult>();
+
+const FATE_SLOT_TOKEN_RE = /ARKFATESLOT_(\d+)_END/g;
+const LKP_INLINE_TOKEN_OPEN = '\uE001LKPINL';
+const LKP_INLINE_TOKEN_CLOSE = '\uE002';
+const LKP_INLINE_TOKEN_RE = /\uE001LKPINL(\d+)\uE002/g;
+const MASK_NON_STORY_TAGS_RE =
+  /<(style|lk_cot|tawa_cot|thinking|thought|cot|reasoning|lk_choices|lk_review)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+
+function extractFateUiPlaceholdersForLkp(
+  rawText: string,
+  startIndex = 0,
+): {
+  textWithTokens: string;
+  fateBlocks: LkpFateBlockList[];
+} {
+  if (!rawText) {
+    return { textWithTokens: rawText, fateBlocks: [] };
+  }
+
+  // Temporarily mask <style>, CoT, and control tags so :::news / :::wechat examples inside CoT aren't extracted as UI cards
+  const maskedBlocks: string[] = [];
+  const maskedRaw = rawText.replace(MASK_NON_STORY_TAGS_RE, (full) => {
+    const idx = maskedBlocks.length;
+    maskedBlocks.push(full);
+    return `ARKMASKEDBLOCK_${idx}_END`;
+  });
+
+  // Normalize :::type and <fate_ui> line boundaries so inline WeChat / Bank / News / Dashboard blocks are always caught
+  const maskedText = normalizeFateUiLineBoundaries(maskedRaw);
+
+  if (!hasFateUiMarkup(maskedText)) {
+    return { textWithTokens: rawText, fateBlocks: [] };
+  }
+
+  const segments = splitStoryIntoFateUiSegments(maskedText);
+  const fateBlocks: LkpFateBlockList[] = [];
+  const parts: string[] = [];
+
+  for (const seg of segments) {
+    if (seg.kind === 'fate_ui') {
+      const slotIndex = startIndex + fateBlocks.length;
+      fateBlocks.push(seg.blocks);
+      parts.push(`\n\nARKFATESLOT_${slotIndex}_END\n\n`);
+    } else {
+      parts.push(seg.text);
+    }
+  }
+
+  if (fateBlocks.length === 0) {
+    return { textWithTokens: rawText, fateBlocks: [] };
+  }
+
+  let restored = parts.join('');
+  if (maskedBlocks.length > 0) {
+    restored = restored.replace(
+      /ARKMASKEDBLOCK_(\d+)_END/g,
+      (_m, idxStr: string) => maskedBlocks[Number(idxStr)] ?? '',
+    );
+  }
+
+  return { textWithTokens: restored, fateBlocks };
+}
+
+function sanitizeLkpCssText(rawCss: string): string {
+  if (!rawCss) return '';
+  return rawCss
+    .replace(/@import\b[^;]*(?:;|$)/gi, '')
+    .replace(/expression\s*\(/gi, 'invalid-expr(')
+    .replace(/-moz-binding\s*:[^;]*(?:;|$)/gi, '')
+    .replace(/behavior\s*:[^;]*(?:;|$)/gi, '')
+    .replace(
+      /url\(\s*(['"]?)\s*(?:javascript:|vbscript:|data:(?!image\/))[^)]*\)/gi,
+      'none',
+    )
+    .replace(/<\/style/gi, '<\\/style');
+}
+
+function sanitizeLkpInlineStyle(rawStyle: string): string {
+  if (!rawStyle) return '';
+  return rawStyle
+    .replace(/@import\b[^;]*(?:;|$)/gi, '')
+    .replace(/expression\s*\(/gi, '')
+    .replace(/-moz-binding\s*:[^;]*(?:;|$)/gi, '')
+    .replace(/behavior\s*:[^;]*(?:;|$)/gi, '')
+    .replace(/(?:javascript|vbscript)\s*:/gi, '')
+    .trim();
+}
+
+function isSafeLkpUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('#') || trimmed.startsWith('/')) return true;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('https://') ||
+    lower.startsWith('http://') ||
+    /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,/i.test(lower)
+  ) {
+    return true;
+  }
+  // Allow relative URLs with no scheme colon before first slash/query/hash
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx < 0) return true;
+  const slashIdx = trimmed.search(/[/?#]/);
+  return slashIdx >= 0 && slashIdx < colonIdx;
+}
+
+function stripArkInternalTagsForLkp(rawAssistant: string): string {
+  if (!rawAssistant) return '';
+  return stripHiddenSceneAuditTags(rawAssistant)
+    .replace(
+      /<(mvu_state|UpdateVariable|JSONPatch|story_image_prompts|visual_memory|world_event)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+      '',
+    )
+    .replace(
+      /<(mvu_state|UpdateVariable|JSONPatch|story_image_prompts|visual_memory|world_event)\b[^>]*>[\s\S]*$/gi,
+      '',
+    )
+    .trim();
+}
+
+function formatLkpInlineMarkdown(
+  rawText: string,
+  searchRegex: RegExp | null,
+): string {
+  let html = escapeHtml(rawText);
+
+  // Fallback <lk_ruby> if any remained raw
+  if (html.includes('&lt;lk_ruby')) {
+    html = html
+      .replace(
+        /&lt;lk_ruby\b(?:(?!&gt;).)*?\brt=(?:&quot;((?:(?!&quot;).)*?)&quot;|&#39;((?:(?!&#39;).)*?)&#39;|([^\s&]+))(?:(?!&gt;).)*?&gt;([\s\S]*?)&lt;\/lk_ruby\s*&gt;/gi,
+        (
+          _m,
+          rtDq: string | undefined,
+          rtSq: string | undefined,
+          rtBare: string | undefined,
+          baseText: string,
+        ) => {
+          const rt = (rtDq ?? rtSq ?? rtBare ?? '').trim();
+          const base = (baseText || '').trim();
+          if (!base) return '';
+          if (!rt) return base;
+          return `<ruby class="mx-[1px] align-baseline">${base}<rp class="sr-only"> (</rp><rt class="px-0.5 text-[10px] font-normal leading-none opacity-80 select-none">${rt}</rt><rp class="sr-only">)</rp></ruby>`;
+        },
+      )
+      .replace(/&lt;\/?lk_ruby\b(?:(?!&gt;).)*?&gt;/gi, '');
+  }
+
+  // Lightweight inline Markdown emphasis for raw prose inside/outside .lkp-w
+  if (html.includes('*') || html.includes('~')) {
+    html = transformTextNodes(
+      html,
+      (txt) =>
+        txt
+          .replace(
+            /\*\*\*([^*\n]+?)\*\*\*/g,
+            '<strong><em>$1</em></strong>',
+          )
+          .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+          .replace(/~~([^~\n]+?)~~/g, '<s>$1</s>')
+          .replace(
+            /(^|[\s(\[—–\-:"“「…&;])\*([^*\n]+?)\*(?=$|[\s)\].,;:!?"”」—–\-…])/g,
+            '$1<em>$2</em>',
+          ),
+      SKIP_CODE_TAGS,
+    );
+  }
+
+  if (searchRegex) {
+    html = transformTextNodes(
+      html,
+      (txt) => {
+        searchRegex.lastIndex = 0;
+        return txt.replace(
+          searchRegex,
+          '<mark class="rounded bg-amber-400/30 px-0.5 text-amber-100">$1</mark>',
+        );
+      },
+      SKIP_CODE_TAGS,
+    );
+  }
+
+  return html;
+}
+
+function formatLkpProseTextSegment(
+  rawText: string,
+  searchRegex: RegExp | null,
+): string {
+  let html = formatLkpInlineMarkdown(rawText, searchRegex);
+
+  // Convert paragraph breaks & line breaks inside non-paragraph-wrapped elements
+  if (html.includes('\n')) {
+    html = html
+      .replace(/\r\n/g, '\n')
+      .replace(/\n{2,}/g, '<span class="block h-3" aria-hidden="true"></span>')
+      .replace(/\n/g, '<br>');
+  }
+
+  return html;
+}
+
+function isLkpBlockSibling(node: ChildNode | null): boolean {
+  if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+  const tag = (node as Element).tagName.toLowerCase();
+  return LKP_BLOCK_BOUNDARY_TAGS.has(tag);
+}
+
+function isLkpWidgetElement(el: Element): boolean {
+  if (el.hasAttribute('data-ark-fate-slot')) return true;
+  const tag = el.tagName.toLowerCase();
+  if (LKP_WIDGET_TAGS.has(tag)) return true;
+  const cls = el.getAttribute('class') || '';
+  return Boolean(cls && LKP_WIDGET_CLASS_RE.test(cls));
+}
+
+function isLkpOuterProseShellDiv(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (!LKP_PROSE_SHELL_TAGS.has(tag)) return false;
+  if (isLkpWidgetElement(el)) return false;
+  const cls = el.getAttribute('class') || '';
+  const hasProseShellClass = Boolean(cls && LKP_PROSE_SHELL_CLASS_RE.test(cls));
+
+  let hasDirectNonEmptyProse = false;
+  let hasRichArkBlockSyntax = false;
+  for (const child of Array.from(el.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      const val = child.nodeValue || '';
+      if (val.trim()) {
+        hasDirectNonEmptyProse = true;
+        if (
+          val.includes('\n') ||
+          HUD_BLOCK_HEADER_RE.test(val) ||
+          SYSTEM_NOTICE_LINE_RE.test(val.trim()) ||
+          BOX_DRAWING_LINE_RE.test(val.trim()) ||
+          INNER_THOUGHT_HEADER_RE.test(val) ||
+          val.includes(':::') ||
+          /<(?:wave_mind|inner_thought|fate_ui)\b/i.test(val)
+        ) {
+          hasRichArkBlockSyntax = true;
+        }
+      }
+    } else if (
+      child.nodeType === Node.ELEMENT_NODE &&
+      !LKP_BLOCK_BOUNDARY_TAGS.has((child as Element).tagName.toLowerCase()) &&
+      (child as Element).tagName.toLowerCase() !== 'br'
+    ) {
+      hasDirectNonEmptyProse = true;
+    }
+  }
+
+  if (!hasDirectNonEmptyProse) return false;
+  return hasProseShellClass || hasRichArkBlockSyntax;
+}
+
+function restoreInlineNodesInSubtree(
+  doc: Document,
+  root: Node,
+  inlineNodes: Node[],
+): void {
+  if (inlineNodes.length === 0) return;
+  const walk = (parent: Node) => {
+    const children = Array.from(parent.childNodes);
+    for (const child of children) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const text = child.nodeValue || '';
+        if (!text.includes(LKP_INLINE_TOKEN_OPEN)) continue;
+        const frag = doc.createDocumentFragment();
+        let lastIdx = 0;
+        LKP_INLINE_TOKEN_RE.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = LKP_INLINE_TOKEN_RE.exec(text)) !== null) {
+          if (match.index > lastIdx) {
+            frag.appendChild(doc.createTextNode(text.slice(lastIdx, match.index)));
+          }
+          const nodeIdx = Number(match[1]);
+          const orig = inlineNodes[nodeIdx];
+          if (orig) {
+            frag.appendChild(orig.cloneNode(true));
+          }
+          lastIdx = match.index + match[0].length;
+        }
+        if (lastIdx < text.length) {
+          frag.appendChild(doc.createTextNode(text.slice(lastIdx)));
+        }
+        parent.replaceChild(frag, child);
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        walk(child);
+      }
+    }
+  };
+  walk(root);
+}
+
+/**
+ * Runs Ark Lite's full block & inline story compiler (`compileStoryTextToHtml`) on every
+ * prose + inline-element run inside a Kính Giới (`lkp-*`) prose shell, preserving all live
+ * Kính Giới inline elements (such as `<span class="lkp-dlg">`, `<ruby>`, `<em>`, `<strong>`)
+ * while rendering 100% of Ark Lite UI blocks (World HUDs, System Notices, Box-Drawing HUDs,
+ * Markdown Tables, Inline Mind Cards, fallback `:::type` cards, stat/rarity highlights, and
+ * clickable character names) seamlessly alongside Kính Giới widgets.
+ */
+function wrapLkpDirectProseIntoParagraphs(
+  doc: Document,
+  container: Element,
+  highlightQuery: string,
+  charMatcher: CharacterMatcher,
+): void {
+  const children = Array.from(container.childNodes);
+  const outNodes: Node[] = [];
+  let runChunks: string[] = [];
+  let runInlineNodes: Node[] = [];
+
+  const flushProseRun = () => {
+    if (runChunks.length === 0) return;
+    const combinedText = runChunks.join('');
+    const savedInlineNodes = runInlineNodes;
+    runChunks = [];
+    runInlineNodes = [];
+
+    if (!combinedText.trim() && savedInlineNodes.length === 0) {
+      return;
+    }
+
+    const compiledHtml = compileStoryTextToHtml(combinedText, {
+      showRawTags: false,
+      highlightQuery,
+      charMatcher,
+      useCache: false,
+    });
+
+    if (!compiledHtml) return;
+
+    const tpl = doc.createElement('div');
+    tpl.innerHTML = compiledHtml;
+    restoreInlineNodesInSubtree(doc, tpl, savedInlineNodes);
+
+    while (tpl.firstChild) {
+      const node = tpl.firstChild;
+      tpl.removeChild(node);
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as Element;
+        const tag = el.tagName.toLowerCase();
+        if (tag === 'p') {
+          el.className = 'my-3 leading-relaxed';
+        } else if (
+          tag === 'details' ||
+          tag === 'div' ||
+          tag === 'blockquote' ||
+          tag === 'pre' ||
+          tag === 'table'
+        ) {
+          el.classList.add('ark-ui-island');
+        }
+      }
+      outNodes.push(node);
+    }
+  };
+
+  for (const child of children) {
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      const el = child as Element;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'br') {
+        runChunks.push('\n');
+        continue;
+      }
+      if (LKP_BLOCK_BOUNDARY_TAGS.has(tag)) {
+        flushProseRun();
+        outNodes.push(el);
+        continue;
+      }
+      // Inline Kính Giới element (e.g. <span class="lkp-dlg">, <em>, <strong>, <ruby>)
+      const idx = runInlineNodes.length;
+      runInlineNodes.push(el);
+      runChunks.push(`${LKP_INLINE_TOKEN_OPEN}${idx}${LKP_INLINE_TOKEN_CLOSE}`);
+      continue;
+    }
+
+    if (child.nodeType === Node.TEXT_NODE) {
+      const raw = (child.nodeValue || '').replace(/\r\n/g, '\n');
+      if (raw) {
+        runChunks.push(raw);
+      }
+    }
+  }
+
+  flushProseRun();
+
+  while (container.firstChild) {
+    container.removeChild(container.firstChild);
+  }
+  for (const node of outNodes) {
+    container.appendChild(node);
+  }
+}
+
+function compileLkpDisplayHtml(
+  rawHtml: string,
+  highlightQuery: string,
+  useCache: boolean,
+  preExtractedFateBlocks: LkpFateBlockList[] = [],
+  charMatcher: CharacterMatcher = EMPTY_CHAR_MATCHER,
+): LkpCompiledDisplayResult {
+  const query = highlightQuery.trim();
+  const canUseCache = useCache && preExtractedFateBlocks.length === 0;
+  const cacheKey = canUseCache
+    ? `${query}\u0001${charMatcher.signature}\u0001${rawHtml}`
+    : '';
+  if (canUseCache) {
+    const cached = lkpHtmlCache.get(cacheKey);
+    if (cached) {
+      lkpHtmlCache.delete(cacheKey);
+      lkpHtmlCache.set(cacheKey, cached);
+      return cached;
+    }
+  }
+
+  // Clean any Ark Lite internal tags & un-transformed raw Kính Giới control tags
+  let preCleaned = stripArkInternalTagsForLkp(rawHtml)
+    .replace(/<!--\s*lk_[\s\S]*?-->/gi, '')
+    .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*$/gi, '');
+
+  // Fallback extraction if any WeChat / Bank / News / Dashboard / FateUI blocks remain in preCleaned
+  const fateBlocks: LkpFateBlockList[] = [...preExtractedFateBlocks];
+  const extra = extractFateUiPlaceholdersForLkp(preCleaned, fateBlocks.length);
+  if (extra.fateBlocks.length > 0) {
+    preCleaned = extra.textWithTokens;
+    fateBlocks.push(...extra.fateBlocks);
+  }
+
+  // Replace FateUI slot placeholder tokens with dedicated block slot divs (protected by ark-ui-island)
+  if (fateBlocks.length > 0) {
+    preCleaned = preCleaned
+      .replace(
+        /<p\b[^>]*>\s*ARKFATESLOT_(\d+)_END\s*<\/p>/gi,
+        '<div data-ark-fate-slot="$1" class="ark-ui-island my-3.5"></div>',
+      )
+      .replace(
+        FATE_SLOT_TOKEN_RE,
+        '<div data-ark-fate-slot="$1" class="ark-ui-island my-3.5"></div>',
+      );
+  }
+
+  const searchRegex =
+    query.length >= 2 ? new RegExp(`(${escapeRegExp(query)})`, 'giu') : null;
+
+  if (typeof DOMParser === 'undefined') {
+    const fallback: LkpCompiledDisplayResult = {
+      html: preCleaned.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ''),
+      hasCotBox: /\blkp-cot-box\b/i.test(preCleaned),
+      fateBlocks,
+    };
+    return fallback;
+  }
+
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(
+    `<div id="__lkp_root__">${preCleaned}</div>`,
+    'text/html',
+  );
+
+  // Collect any <style> blocks hoisted into <head> by HTML5 parser and prepend into root
+  const root = doc.getElementById('__lkp_root__') || doc.body;
+  const headStyles = Array.from(doc.head.querySelectorAll('style'));
+  for (let idx = headStyles.length - 1; idx >= 0; idx -= 1) {
+    const st = headStyles[idx];
+    const cloned = doc.createElement('style');
+    cloned.textContent = sanitizeLkpCssText(st.textContent || '');
+    if (cloned.textContent.trim()) {
+      root.insertBefore(cloned, root.firstChild);
+    }
+  }
+
+  const sanitizeNodeTree = (
+    parent: Node,
+    skipProseFormat: boolean,
+    deferDirectTextForParagraphWrap: boolean,
+    insideLkpWidget: boolean,
+  ): void => {
+    const children = Array.from(parent.childNodes);
+    for (const child of children) {
+      if (child.nodeType === Node.COMMENT_NODE) {
+        parent.removeChild(child);
+        continue;
+      }
+
+      if (child.nodeType === Node.TEXT_NODE) {
+        if (skipProseFormat || deferDirectTextForParagraphWrap) continue;
+        const val = child.nodeValue || '';
+        if (!val.trim()) continue;
+        // Only trim structural newlines adjacent to BLOCK siblings (never inline spans like .lkp-dlg)
+        let normalized = val;
+        if (isLkpBlockSibling(child.previousSibling)) {
+          normalized = normalized.replace(/^[ \t]*\r?\n[ \t]*/, '');
+        }
+        if (isLkpBlockSibling(child.nextSibling)) {
+          normalized = normalized.replace(/[ \t]*\r?\n[ \t]*$/, '');
+        }
+        const needsFormat =
+          normalized.includes('\n') ||
+          normalized.includes('**') ||
+          normalized.includes('~~') ||
+          normalized.includes('*') ||
+          normalized.includes('<lk_ruby') ||
+          Boolean(searchRegex);
+        if (!needsFormat) {
+          if (normalized !== val) child.nodeValue = normalized;
+          continue;
+        }
+        const formatted = formatLkpProseTextSegment(normalized, searchRegex);
+        const tpl = doc.createElement('span');
+        tpl.innerHTML = formatted;
+        const frag = doc.createDocumentFragment();
+        while (tpl.firstChild) {
+          frag.appendChild(tpl.firstChild);
+        }
+        parent.replaceChild(frag, child);
+        continue;
+      }
+
+      if (child.nodeType !== Node.ELEMENT_NODE) {
+        parent.removeChild(child);
+        continue;
+      }
+
+      const el = child as Element;
+      const tag = el.tagName.toLowerCase();
+
+      if (LKP_FORBIDDEN_SUBTREE_TAGS.has(tag)) {
+        parent.removeChild(el);
+        continue;
+      }
+
+      if (tag === 'style') {
+        const cleanedCss = sanitizeLkpCssText(el.textContent || '');
+        if (!cleanedCss.trim()) {
+          parent.removeChild(el);
+        } else {
+          el.textContent = cleanedCss;
+        }
+        continue;
+      }
+
+      if (!LKP_ALLOWED_TAGS.has(tag)) {
+        // Unwrap unknown tag while preserving its sanitized children
+        sanitizeNodeTree(
+          el,
+          skipProseFormat,
+          deferDirectTextForParagraphWrap,
+          insideLkpWidget,
+        );
+        const frag = doc.createDocumentFragment();
+        while (el.firstChild) {
+          frag.appendChild(el.firstChild);
+        }
+        parent.replaceChild(frag, el);
+        continue;
+      }
+
+      // Sanitize attributes strictly
+      for (const attr of Array.from(el.attributes)) {
+        const attrName = attr.name.toLowerCase();
+        const attrVal = attr.value;
+
+        if (
+          attrName.startsWith('on') ||
+          attrName === 'srcdoc' ||
+          attrName === 'formaction' ||
+          attrName === 'xlink:href'
+        ) {
+          el.removeAttribute(attr.name);
+          continue;
+        }
+
+        if (attrName.startsWith('data-') || attrName.startsWith('aria-')) {
+          continue;
+        }
+
+        if (!LKP_ALLOWED_ATTRS.has(attrName)) {
+          el.removeAttribute(attr.name);
+          continue;
+        }
+
+        if (attrName === 'style') {
+          const safeStyle = sanitizeLkpInlineStyle(attrVal);
+          if (safeStyle) {
+            el.setAttribute('style', safeStyle);
+          } else {
+            el.removeAttribute('style');
+          }
+          continue;
+        }
+
+        if (attrName === 'href' || attrName === 'src') {
+          if (tag === 'use' && !attrVal.trim().startsWith('#')) {
+            el.removeAttribute(attr.name);
+            continue;
+          }
+          if (!isSafeLkpUrl(attrVal)) {
+            el.removeAttribute(attr.name);
+          }
+          continue;
+        }
+      }
+
+      if (tag === 'a') {
+        const href = (el.getAttribute('href') || '').trim().toLowerCase();
+        if (href.startsWith('http://') || href.startsWith('https://')) {
+          el.setAttribute('target', '_blank');
+          el.setAttribute('rel', 'noopener noreferrer');
+        }
+      }
+
+      if (tag === 'button') {
+        el.setAttribute('type', 'button');
+      }
+
+      const nextInsideWidget = insideLkpWidget || isLkpWidgetElement(el);
+      const isOuterProseShell =
+        !skipProseFormat && !insideLkpWidget && isLkpOuterProseShellDiv(el);
+      sanitizeNodeTree(
+        el,
+        skipProseFormat || LKP_SKIP_PROSE_TEXT_TAGS.has(tag),
+        isOuterProseShell,
+        nextInsideWidget,
+      );
+      if (isOuterProseShell) {
+        wrapLkpDirectProseIntoParagraphs(doc, el, query, charMatcher);
+      }
+    }
+  };
+
+  // Sanitize root (deferring root direct prose text nodes so we run the full Ark Lite compiler on them)
+  sanitizeNodeTree(root, false, true, false);
+  wrapLkpDirectProseIntoParagraphs(doc, root, query, charMatcher);
+
+  const result: LkpCompiledDisplayResult = {
+    html: root.innerHTML,
+    hasCotBox: Boolean(root.querySelector('.lkp-cot-box')),
+    fateBlocks,
+  };
+
+  if (canUseCache) {
+    if (lkpHtmlCache.size >= LKP_HTML_CACHE_MAX) {
+      const oldestKey = lkpHtmlCache.keys().next().value;
+      if (oldestKey !== undefined) lkpHtmlCache.delete(oldestKey);
+    }
+    lkpHtmlCache.set(cacheKey, result);
+  }
+
+  return result;
+}
+
+function isLkpFillModeString(raw: string): boolean {
+  return /fill|input|edit|draft|điền|nhập|sửa/i.test(raw || '');
+}
+
+function readStoredLkpChoiceMode(): LkpChoiceMode {
+  try {
+    if (typeof localStorage === 'undefined') return 'send';
+    const raw = localStorage.getItem(LKP_CHOICE_MODE_STORAGE_KEY);
+    return raw === 'fill' ? 'fill' : 'send';
+  } catch {
+    return 'send';
+  }
+}
+
+function writeStoredLkpChoiceMode(mode: LkpChoiceMode): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LKP_CHOICE_MODE_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function applyLkpChoiceModeToWrap(
+  wrap: HTMLElement,
+  mode: LkpChoiceMode,
+  updateSingleButtonLabel: boolean,
+): void {
+  wrap.dataset.lkpMode = mode;
+  const modeBtns = Array.from(
+    wrap.querySelectorAll<HTMLButtonElement>('button[data-lkp-cmode]'),
+  );
+  if (modeBtns.length >= 2) {
+    for (const btn of modeBtns) {
+      const btnMode: LkpChoiceMode = isLkpFillModeString(
+        `${btn.dataset.lkpCmode || ''} ${btn.textContent || ''}`,
+      )
+        ? 'fill'
+        : 'send';
+      const active = btnMode === mode;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.setAttribute('data-active', active ? '1' : '0');
+      btn.classList.toggle('active', active);
+      btn.classList.toggle('is-active', active);
+    }
+  } else if (modeBtns.length === 1) {
+    const btn = modeBtns[0];
+    btn.dataset.lkpCmode = mode;
+    btn.setAttribute('data-lkp-mode', mode);
+    btn.setAttribute('aria-pressed', mode === 'send' ? 'true' : 'false');
+    if (updateSingleButtonLabel) {
+      btn.textContent = mode === 'send' ? 'Gửi thẳng' : 'Điền ô';
+    }
+    btn.title =
+      mode === 'send'
+        ? 'Chế độ: Gửi thẳng (bấm để đổi sang Điền ô)'
+        : 'Chế độ: Điền ô (bấm để đổi sang Gửi thẳng)';
+  }
+}
+
+function resolveLkpChoiceModeFromWrap(wrap: HTMLElement | null): LkpChoiceMode {
+  if (!wrap) return readStoredLkpChoiceMode();
+  if (wrap.dataset.lkpMode === 'fill' || wrap.dataset.lkpMode === 'send') {
+    return wrap.dataset.lkpMode;
+  }
+  const modeBtns = Array.from(
+    wrap.querySelectorAll<HTMLButtonElement>('button[data-lkp-cmode]'),
+  );
+  if (modeBtns.length >= 2) {
+    const activeBtn = modeBtns.find(
+      (b) =>
+        b.getAttribute('data-active') === '1' ||
+        b.getAttribute('aria-pressed') === 'true' ||
+        b.classList.contains('active') ||
+        b.classList.contains('is-active'),
+    );
+    if (activeBtn) {
+      return isLkpFillModeString(
+        `${activeBtn.dataset.lkpCmode || ''} ${activeBtn.textContent || ''}`,
+      )
+        ? 'fill'
+        : 'send';
+    }
+  } else if (modeBtns.length === 1) {
+    const btn = modeBtns[0];
+    const hint = `${btn.dataset.lkpCmode || ''} ${btn.textContent || ''}`;
+    if (hint.trim()) {
+      return isLkpFillModeString(hint) ? 'fill' : 'send';
+    }
+  }
+  return readStoredLkpChoiceMode();
+}
+
+function findChatComposerTextarea(): HTMLTextAreaElement | null {
+  if (typeof document === 'undefined') return null;
+  const all = Array.from(document.querySelectorAll<HTMLTextAreaElement>('textarea'));
+  const candidates = all.filter((el) => {
+    if (el.disabled || el.readOnly) return false;
+    if (el.closest('article') || el.closest('[role="dialog"]')) return false;
+    const rects = el.getClientRects();
+    return rects.length > 0;
+  });
+  return candidates.length > 0 ? candidates[candidates.length - 1] : null;
+}
+
+function findComposerSendButton(
+  textarea: HTMLTextAreaElement,
+): HTMLButtonElement | null {
+  let container: HTMLElement | null = textarea.closest('form') || textarea.parentElement;
+  for (let hop = 0; hop < 4 && container; hop += 1) {
+    if (
+      container.tagName === 'BODY' ||
+      container.tagName === 'MAIN' ||
+      container.querySelector('article')
+    ) {
+      break;
+    }
+    const buttons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button'),
+    ).filter((b) => !b.disabled && b.getClientRects().length > 0);
+
+    const submitBtn = buttons.find((b) => b.type === 'submit');
+    if (submitBtn) return submitBtn;
+
+    const labeledSend = buttons.find((b) => {
+      const label = `${b.getAttribute('aria-label') || ''} ${b.title || ''} ${b.textContent || ''}`.trim();
+      if (
+        /hủy|dừng|stop|cancel|ảnh|image|đính\s*kèm|attach|mic|ghi\s*âm|xóa|thao\s*tác/i.test(
+          label,
+        )
+      ) {
+        return false;
+      }
+      return /^(?:gửi|send)(?:\s|$)|gửi\s*(?:lượt|tin|ngay|đi|hành\s*động)/i.test(
+        label,
+      );
+    });
+    if (labeledSend) return labeledSend;
+
+    const iconSend = buttons.find((b) =>
+      Boolean(
+        b.querySelector(
+          'svg.lucide-send, svg.lucide-send-horizontal, svg.lucide-arrow-up',
+        ),
+      ),
+    );
+    if (iconSend) return iconSend;
+
+    container = container.parentElement;
+  }
+  return null;
+}
+
+function dispatchLkpChoiceAction(text: string, mode: LkpChoiceMode): void {
+  const cleanText = text.trim();
+  if (!cleanText || typeof window === 'undefined') return;
+
+  window.dispatchEvent(
+    new CustomEvent('ark:lkp-choice', {
+      detail: { text: cleanText, mode },
+    }),
+  );
+
+  const textarea = findChatComposerTextarea();
+  if (!textarea) return;
+
+  const nativeSetter = Object.getOwnPropertyDescriptor(
+    window.HTMLTextAreaElement.prototype,
+    'value',
+  )?.set;
+  if (nativeSetter) {
+    nativeSetter.call(textarea, cleanText);
+  } else {
+    textarea.value = cleanText;
+  }
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  textarea.dispatchEvent(new Event('change', { bubbles: true }));
+
+  if (mode === 'fill') {
+    textarea.focus();
+    try {
+      textarea.setSelectionRange(cleanText.length, cleanText.length);
+    } catch {
+      // Ignore selection range errors on unsupported inputs
+    }
+    textarea.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return;
+  }
+
+  // mode === 'send': wait for React state commit so Send button is enabled with the new draft
+  window.requestAnimationFrame(() => {
+    window.setTimeout(() => {
+      const sendBtn = findComposerSendButton(textarea);
+      if (sendBtn && !sendBtn.disabled) {
+        sendBtn.click();
+        return;
+      }
+      const form = textarea.closest('form');
+      if (form) {
+        form.requestSubmit();
+        return;
+      }
+      textarea.focus();
+      textarea.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          keyCode: 13,
+          which: 13,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, 45);
+  });
+}
 
 interface CharacterMatcher {
   signature: string;
@@ -228,11 +1428,11 @@ const SYSTEM_NOTICE_LINE_RE =
   /^(?:\*{1,2}|_{1,2})?(?:[\p{Extended_Pictographic}\uFE0F\s]*)?\[\s*(?:Thông\s*Báo(?:\s*Hệ\s*Thống)?|Hệ\s*Thống|SYSTEM|Cảnh\s*Báo|Nguy\s*Hiểm|Nhiệm\s*Vụ|Phần\s*Thưởng|Thành\s*Tựu|Thăng\s*Cấp|Kỹ\s*Năng|Trang\s*Bị|Vật\s*Phẩm|Thu\s*Hoạch|EIDOLON|KAIRO|EA\s*SPORTS|BẢNG\s*TRẠNG\s*THÁI|CHIẾN\s*ĐẤU|SỰ\s*KIỆN)\b/iu;
 
 const HUD_BLOCK_HEADER_RE =
-  /^\s*(?:\*{1,2}|_{1,2})?(?:(?:⛰️|🎮|⚽|✍️?|📊|📋|🧭|🏛️|💎)\s*)?\[(?:THÁI\s*SƠ\s*LINH\s*GIỚI[^\]]*|EA\s*(?:SPORTS\s*)?FC\s*26[^\]]*HUD|EIDOLON[^\]]*HUD|KAIRO[^\]]*HUD|KHỞI\s*ĐIỂM[^\]]*HUD|[^\]]*(?:TU\s*TIÊN\s*VRMMO\s*HUD|PLAYER\s+CAREER\s+HUD|HỒ\s+SƠ\s+TÁC\s+GIẢ|STATUS\s+HUD|BẢNG\s+TRẠNG\s+THÁI(?:\s+&\s+HUD)?))\s*\](?:\*{1,2}|_{1,2})?\s*$/iu;
+  /^\s*(?:#{1,4}\s*)?(?:\*{1,2}|_{1,2})?(?:(?:[\p{Extended_Pictographic}\uFE0F\u200D]+\s*)*)\[(?:THÁI\s*SƠ\s*LINH\s*GIỚI[^\]]*|EA\s*(?:SPORTS\s*)?FC\s*26[^\]]*|EIDOLON[^\]]*|KAIRO[^\]]*|KHỞI\s*ĐIỂM[^\]]*|CỬU\s*ÂM[^\]]*|SHOWBIZ[^\]]*|GIẢI\s*TRÍ[^\]]*|TU\s*TIÊN[^\]]*|REAL\s*WORLD[^\]]*|HOÀNG\s*THIÊN[^\]]*|MINH\s*KÍNH[^\]]*|TRÙNG\s*SÀO[^\]]*|TYCOON[^\]]*|KHÁC\s*BIỆT[^\]]*|VÕ\s*LÂM[^\]]*|GIANG\s*HỒ[^\]]*|[^\]]*(?:VRMMO\s*HUD|PLAYER\s+CAREER\s+HUD|HỒ\s+SƠ\s+(?:TÁC\s+GIẢ|NGHỆ\s+SĨ|NHÂN\s+VẬT|TU\s+SĨ|HIỆP\s+KHÁCH)|STATUS\s+HUD|BẢNG\s+(?:TRẠNG\s+THÁI|THÔNG\s+TIN|CHỈ\s+SỐ)(?:\s+&\s+HUD)?|THÔNG\s+TIN\s+NHÂN\s+VẬT|HUD))\s*\](?:\*{1,2}|_{1,2})?\s*$/iu;
 const HUD_BODY_LINE_RE =
-  /^\s*(?:[━─═]{3,}|(?:⛰️|🌐|⏳|💎|🏛️|🧘|💠|📍|📊|❤️|📜|⚔️|🥋|🎒|👥|🏟️|📅|⭐|⚡|🔥|👔|💰|🏠|🤝|🕒|🏆|🎯|📈|💵|🎮|🛡️|📌|📋|🧬|💫|✍️?|💬|👤|🏢|📝|📖|🏅|🏷️?|🎭|💡|🔮|🌌|⚽|🌿|🌟|🎲|🔒|⏰))/u;
+  /^\s*(?:[━─═]{3,}|(?:⛰️|🌐|⏳|💎|🏛️|🧘|💠|📍|📊|❤️|📜|⚔️|🥋|🎒|👥|🏟️|📅|⭐|⚡|🔥|👔|💰|🏠|🤝|🕒|🏆|🎯|📈|📉|💵|🎮|🛡️|📌|📋|🧬|💫|✨|✍️?|💬|👤|🏢|📝|📖|🏅|🎖️|🏷️?|🎭|🎬|🎤|🎵|🎶|📺|📷|📱|🏦|💳|🧧|📰|🗞️|🗡️|🩸|🧪|⚗️|🏮|🎐|🐉|👑|💍|🧾|💼|🎓|🧭|🗺️|🏯|⛩️|💡|🔮|🌌|⚽|🌿|🌟|🎲|🔒|⏰))/u;
 const HUD_PLAIN_FIELD_RE =
-  /^\s*(?:Cảnh\s*giới|Trạng\s*thái|Tứ\s*Căn\s*Cơ|Linh\s*căn|Đạo\s*thai|Thể\s*chất|Căn\s*cốt|Địa\s*vực|Khí\s*huyết|Linh\s*lực|Chỉ\s*số|Nhiệm\s*vụ|Công\s*pháp|Pháp\s*bảo|Túi\s*trữ\s*vật|Đồng\s*đạo|Đấu\s*Giá\s*Hội|Bế\s*quan|Linh\s*thạch)\s*[:：]/i;
+  /^\s*(?:[-•▪▸]\s*)?(?:Cảnh\s*giới|Trạng\s*thái|Tứ\s*Căn\s*Cơ|Linh\s*căn|Đạo\s*thai|Thể\s*chất|Căn\s*cốt|Địa\s*vực|Khí\s*huyết|Linh\s*lực|Chỉ\s*số|Nhiệm\s*vụ|Công\s*pháp|Pháp\s*bảo|Túi\s*trữ\s*vật|Đồng\s*đạo|Đấu\s*Giá\s*Hội|Bế\s*quan|Linh\s*thạch|Bút\s*danh|Tác\s*phẩm|Thể\s*loại|Thu\s*nhập|Lượt\s*đọc|Đề\s*cử|Nguyệt\s*phiếu|Đặt\s*mua|Danh\s*tiếng|Độ\s*hot|Hâm\s*mộ|Lịch\s*trình|Dự\s*án|Công\s*ty|Nội\s*công|Kinh\s*mạch|Võ\s*học|Chiêu\s*thức|Môn\s*phái|Binh\s*khí|Tâm\s*pháp|Danh\s*vọng|Tài\s*sản|Số\s*dư|Cấp\s*bậc|Nghề\s*nghiệp|Thân\s*phận|Kỹ\s*năng|Trang\s*bị|Vị\s*trí|Thời\s*gian|Sức\s*khỏe|Tinh\s*thần|Thể\s*lực)\s*[:：]/i;
 const HUD_DIVIDER_LINE_RE = /^\s*[━─═]{3,}\s*$/;
 
 function isHudClusterLine(line: string): boolean {
@@ -241,7 +1441,7 @@ function isHudClusterLine(line: string): boolean {
   if (
     INNER_THOUGHT_HEADER_RE.test(line) ||
     PARALLEL_WORLD_HEADER_RE.test(line) ||
-    /^\s*(?:\[\s*(?:Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:lk_choices|wave_mind|wave_parallel|parallel_world|inner_thought|mvu_state|UpdateVariable)\b)/i.test(
+    /^\s*(?:\[\s*(?:Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:lk_choices|wave_mind|wave_parallel|parallel_world|inner_thought|lk_mind|lk_review|mvu_state|UpdateVariable)\b)/i.test(
       line,
     )
   ) {
@@ -477,6 +1677,28 @@ function formatInlineHtml(
 ): string {
   // 1. Escape all raw HTML first so untrusted text can never inject tags or attributes
   let html = escapeHtml(rawLine);
+
+  // 1b. Render safe Kính Giới inline ruby annotations (<lk_ruby rt="chú âm">chữ gốc</lk_ruby>)
+  if (html.includes('&lt;lk_ruby')) {
+    html = html
+      .replace(
+        /&lt;lk_ruby\b(?:(?!&gt;).)*?\brt=(?:&quot;((?:(?!&quot;).)*?)&quot;|&#39;((?:(?!&#39;).)*?)&#39;|([^\s&]+))(?:(?!&gt;).)*?&gt;([\s\S]*?)&lt;\/lk_ruby\s*&gt;/gi,
+        (
+          _m,
+          rtDq: string | undefined,
+          rtSq: string | undefined,
+          rtBare: string | undefined,
+          baseText: string,
+        ) => {
+          const rt = (rtDq ?? rtSq ?? rtBare ?? '').trim();
+          const base = (baseText || '').trim();
+          if (!base) return '';
+          if (!rt) return base;
+          return `<ruby class="mx-[1px] align-baseline text-slate-100">${base}<rp class="sr-only"> (</rp><rt class="px-0.5 text-[10px] font-normal leading-none tracking-tight text-sky-300/90 select-none">${rt}</rt><rp class="sr-only">)</rp></ruby>`;
+        },
+      )
+      .replace(/&lt;\/?lk_ruby\b(?:(?!&gt;).)*?&gt;/gi, '');
+  }
 
   // 2. Inline code (`...`)
   if (html.includes('`')) {
@@ -867,23 +2089,46 @@ export function compileStoryTextToHtml(
     }
     compiled = `<pre class="whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-[12.5px] leading-relaxed text-slate-300">${escaped}</pre>`;
   } else {
-    const normalizedForBlocks = normalizeFateUiLineBoundaries(
-      /<(?:\/?(?:wave_mind|inner_thought))\b/i.test(text)
+    // Strip hidden Kính Giới HTML comments (<!--lk_beat:...-->, <!--lk_wc:...-->) & <lk_review> blocks
+    const cleanedKinhGioiText =
+      text.includes('<!--') || /<lk_review\b/i.test(text)
         ? text
-            .replace(/(<(?:wave_mind|inner_thought)\b[^>]*>)/gi, '\n$1\n')
-            .replace(/(<\/(?:wave_mind|inner_thought)\s*>)/gi, '\n$1\n')
-        : text,
+            .replace(/<!--\s*lk_[\s\S]*?-->/gi, '')
+            .replace(/<lk_review\b[^>]*>[\s\S]*?<\/lk_review\s*>/gi, '')
+            .replace(/<lk_review\b[^>]*>[\s\S]*$/gi, '')
+        : text;
+
+    const normalizedForBlocks = normalizeFateUiLineBoundaries(
+      /<(?:\/?(?:wave_mind|inner_thought|lk_mind))\b/i.test(cleanedKinhGioiText)
+        ? cleanedKinhGioiText
+            .replace(/(<(?:wave_mind|inner_thought|lk_mind)\b[^>]*>)/gi, '\n$1\n')
+            .replace(/(<\/(?:wave_mind|inner_thought|lk_mind)\s*>)/gi, '\n$1\n')
+        : cleanedKinhGioiText,
     );
-    const renderInlineMindHtml = (bodyLines: string[]): string => {
+    const renderInlineMindHtml = (
+      bodyLines: string[],
+      characterName?: string,
+    ): string => {
       const cleanedLines = bodyLines.map((l) => l.trim()).filter(Boolean);
       if (cleanedLines.length === 0) return '';
+      const hasSearchMatch = Boolean(
+        searchRegex &&
+          cleanedLines.some((ml) => {
+            searchRegex.lastIndex = 0;
+            return searchRegex.test(ml);
+          }),
+      );
       const innerBody = cleanedLines
         .map(
           (ml) =>
             `<p class="mb-2 last:mb-0">${formatInlineHtml(ml, charMatcher, searchRegex)}</p>`,
         )
         .join('');
-      return `<details class="my-3.5 overflow-hidden rounded-xl border border-rose-400/25 bg-[#14172a]/90"><summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2 text-xs font-semibold text-rose-200 select-none hover:bg-white/[0.04]"><span>💗 Tiếng lòng</span><span class="text-[11px] font-normal text-slate-400">Chạm để mở / thu gọn</span></summary><div class="border-t border-white/[0.07] px-3.5 py-2.5 text-[14.5px] leading-relaxed text-slate-200/95">${innerBody}</div></details>`;
+      const cleanChar = (characterName || '').trim();
+      const titleHtml = cleanChar
+        ? `<span class="min-w-0 truncate">💗 Tiếng lòng · <span class="text-rose-100">${escapeHtml(cleanChar)}</span></span>`
+        : '<span>💗 Tiếng lòng</span>';
+      return `<details class="my-3.5 overflow-hidden rounded-xl border border-rose-400/25 bg-[#14172a]/90"${hasSearchMatch ? ' open' : ''}><summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2 text-xs font-semibold text-rose-200 select-none hover:bg-white/[0.04] [&::-webkit-details-marker]:hidden">${titleHtml}<span class="shrink-0 text-[11px] font-normal text-slate-400">Chạm để mở / thu gọn</span></summary><div class="border-t border-white/[0.07] px-3.5 py-2.5 text-[14.5px] leading-relaxed text-slate-200/95">${innerBody}</div></details>`;
     };
 
     const renderCollapsibleHudHtml = (rawHudLines: string[]): string => {
@@ -1102,23 +2347,37 @@ export function compileStoryTextToHtml(
           continue;
         }
 
-        // Inline Tiếng lòng XML block (<wave_mind>...</wave_mind> or <inner_thought>...</inner_thought>)
-        if (/^<(?:wave_mind|inner_thought)\b[^>]*>$/i.test(trimmed)) {
+        // Inline Tiếng lòng XML block (<wave_mind>, <inner_thought>, or Kính Giới <lk_mind character="...">)
+        const openMindMatch = /^<(?:wave_mind|inner_thought|lk_mind)\b([^>]*)>$/i.exec(
+          trimmed,
+        );
+        if (openMindMatch) {
+          const attrs = openMindMatch[1] || '';
+          const charAttrMatch =
+            /\b(?:character|char|name)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/i.exec(
+              attrs,
+            );
+          const characterName = (
+            charAttrMatch?.[1] ||
+            charAttrMatch?.[2] ||
+            charAttrMatch?.[3] ||
+            ''
+          ).trim();
           const mindLines: string[] = [];
           i += 1;
           while (
             i < lines.length &&
-            !/^<\/(?:wave_mind|inner_thought)\s*>$/i.test(lines[i].trim())
+            !/^<\/(?:wave_mind|inner_thought|lk_mind)\s*>$/i.test(lines[i].trim())
           ) {
             mindLines.push(lines[i]);
             i += 1;
           }
           if (i < lines.length) i += 1;
-          const mindHtml = renderInlineMindHtml(mindLines);
+          const mindHtml = renderInlineMindHtml(mindLines, characterName);
           if (mindHtml) chunks.push(mindHtml);
           continue;
         }
-        if (/^<\/(?:wave_mind|inner_thought)\s*>$/i.test(trimmed)) {
+        if (/^<\/(?:wave_mind|inner_thought|lk_mind)\s*>$/i.test(trimmed)) {
           i += 1;
           continue;
         }
@@ -1908,9 +3167,22 @@ export const ChatMessage = memo(function ChatMessage({
     }
   }, [isEditingAi, turn.id, turn.assistant]);
 
-  const sidePanels = useMemo(
-    () => extractCollapsibleSidePanels(parsedAi.mainText, showRawTags),
-    [parsedAi.mainText, showRawTags],
+  useEffect(() => {
+    ensureSmartThemeRootVars();
+  }, []);
+
+  const stRegexVersion = useSyncExternalStore(
+    subscribeSillyTavernRegexRules,
+    getSillyTavernRegexVersion,
+    getSillyTavernRegexVersion,
+  );
+
+  const regexFilteredMainText = useMemo(
+    () =>
+      showRawTags
+        ? parsedAi.mainText
+        : applySillyTavernRegexRules(parsedAi.mainText, 'display'),
+    [parsedAi.mainText, showRawTags, stRegexVersion],
   );
 
   const charMatcher = useMemo(
@@ -1918,10 +3190,226 @@ export const ChatMessage = memo(function ChatMessage({
     [knownCharacterKeys, mcNameKey],
   );
 
+  // Detect Kính Giới V2.1 (lkp-*) HTML/CSS produced by SillyTavern Regex
+  // Extract legacy [Thế giới song song] & ALL Ark Lite FateUI cards (WeChat, Bank, News, Dashboard, etc.)
+  // BEFORE running ST Regex so quotes inside cards are never altered, while compiling prose through
+  // Ark Lite's full block renderer (World HUDs, System Notices, Tables, Mind Cards, Clickable Characters)
+  const lkpRendered = useMemo<
+    (LkpCompiledDisplayResult & { legacyParallelWorldText: string }) | null
+  >(() => {
+    if (showRawTags || isEditingAi) return null;
+    let candidate = '';
+    let preExtractedFateBlocks: LkpFateBlockList[] = [];
+    let legacyParallelWorldText = '';
+    if (turn.assistant && hasActiveLkpDisplayRegexRules()) {
+      const fullClean = stripArkInternalTagsForLkp(turn.assistant);
+      const legacyExtracted = extractCollapsibleSidePanels(fullClean, false);
+      const extracted = extractFateUiPlaceholdersForLkp(
+        legacyExtracted.proseText,
+        0,
+      );
+      const fromFull = applySillyTavernRegexRules(
+        extracted.textWithTokens,
+        'display',
+      );
+      if (hasLkpHtmlMarkup(fromFull)) {
+        candidate = fromFull;
+        preExtractedFateBlocks = extracted.fateBlocks;
+        legacyParallelWorldText = legacyExtracted.parallelWorldText;
+      }
+    }
+    if (!candidate && hasLkpHtmlMarkup(regexFilteredMainText)) {
+      const legacyFromParsed = extractCollapsibleSidePanels(
+        parsedAi.mainText || '',
+        false,
+      );
+      const extractedFromParsed = extractFateUiPlaceholdersForLkp(
+        legacyFromParsed.proseText,
+        0,
+      );
+      if (extractedFromParsed.fateBlocks.length > 0) {
+        const reFiltered = applySillyTavernRegexRules(
+          extractedFromParsed.textWithTokens,
+          'display',
+        );
+        if (hasLkpHtmlMarkup(reFiltered)) {
+          candidate = reFiltered;
+          preExtractedFateBlocks = extractedFromParsed.fateBlocks;
+          legacyParallelWorldText = legacyFromParsed.parallelWorldText;
+        }
+      }
+      if (!candidate) {
+        const legacyFromFiltered = extractCollapsibleSidePanels(
+          regexFilteredMainText,
+          false,
+        );
+        candidate = legacyFromFiltered.proseText;
+        legacyParallelWorldText = legacyFromFiltered.parallelWorldText;
+      }
+    }
+    if (!candidate) return null;
+    const compiled = compileLkpDisplayHtml(
+      candidate,
+      trimmedQuery,
+      !isStreamingCurrentPage,
+      preExtractedFateBlocks,
+      charMatcher,
+    );
+    return {
+      ...compiled,
+      legacyParallelWorldText,
+    };
+  }, [
+    showRawTags,
+    isEditingAi,
+    regexFilteredMainText,
+    parsedAi.mainText,
+    turn.assistant,
+    stRegexVersion,
+    trimmedQuery,
+    charMatcher,
+    isStreamingCurrentPage,
+  ]);
+
+  const lkpRootRef = useRef<HTMLDivElement | null>(null);
+  const [lkpFatePortals, setLkpFatePortals] = useState<{
+    html: string;
+    slots: Array<{ index: number; el: HTMLElement }>;
+  }>({ html: '', slots: [] });
+
+  useLayoutEffect(() => {
+    if (
+      !lkpRendered ||
+      lkpRendered.fateBlocks.length === 0 ||
+      !lkpRootRef.current
+    ) {
+      setLkpFatePortals((prev) =>
+        prev.slots.length === 0 && prev.html === ''
+          ? prev
+          : { html: '', slots: [] },
+      );
+      return;
+    }
+    const slotEls = Array.from(
+      lkpRootRef.current.querySelectorAll<HTMLElement>('[data-ark-fate-slot]'),
+    );
+    const slots: Array<{ index: number; el: HTMLElement }> = [];
+    for (const el of slotEls) {
+      const idx = Number(el.getAttribute('data-ark-fate-slot'));
+      if (
+        Number.isInteger(idx) &&
+        idx >= 0 &&
+        idx < lkpRendered.fateBlocks.length
+      ) {
+        slots.push({ index: idx, el });
+      }
+    }
+    setLkpFatePortals({ html: lkpRendered.html, slots });
+  }, [lkpRendered]);
+
+  useEffect(() => {
+    if (!lkpRendered || !aiArticleRef.current) return;
+    const storedMode = readStoredLkpChoiceMode();
+    const wraps = aiArticleRef.current.querySelectorAll<HTMLElement>('.lkp-ch-wrap');
+    wraps.forEach((wrap) => {
+      const modeBtns = wrap.querySelectorAll<HTMLButtonElement>('button[data-lkp-cmode]');
+      const shouldUpdateLabel = modeBtns.length === 1 && storedMode === 'fill';
+      applyLkpChoiceModeToWrap(wrap, storedMode, shouldUpdateLabel);
+    });
+  }, [lkpRendered, aiArticleRef]);
+
+  const regexFilteredMetaText = useMemo(
+    () =>
+      showRawTags
+        ? parsedAi.metaText
+        : applySillyTavernRegexRules(parsedAi.metaText, 'display'),
+    [parsedAi.metaText, showRawTags, stRegexVersion],
+  );
+
+  const sidePanels = useMemo(
+    () =>
+      lkpRendered
+        ? {
+            proseText: '',
+            parallelWorldText: lkpRendered.legacyParallelWorldText,
+          }
+        : extractCollapsibleSidePanels(regexFilteredMainText, showRawTags),
+    [lkpRendered, regexFilteredMainText, showRawTags],
+  );
+
   const handleDelegatedProseClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement | null;
-      const charBtn = target?.closest?.('button[data-ark-char]') as
+      if (!target) return;
+
+      // 1. Kính Giới V2.1 mode toggle button (button[data-lkp-cmode]: Gửi thẳng <-> Điền ô)
+      const cmodeBtn = target.closest?.('button[data-lkp-cmode]') as
+        | HTMLButtonElement
+        | null;
+      if (cmodeBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const wrap = cmodeBtn.closest('.lkp-ch-wrap') as HTMLElement | null;
+        const modeBtns = wrap
+          ? Array.from(
+              wrap.querySelectorAll<HTMLButtonElement>('button[data-lkp-cmode]'),
+            )
+          : [cmodeBtn];
+        let nextMode: LkpChoiceMode;
+        if (modeBtns.length >= 2) {
+          nextMode = isLkpFillModeString(
+            `${cmodeBtn.dataset.lkpCmode || ''} ${cmodeBtn.textContent || ''}`,
+          )
+            ? 'fill'
+            : 'send';
+        } else {
+          const current = resolveLkpChoiceModeFromWrap(wrap);
+          nextMode = current === 'send' ? 'fill' : 'send';
+        }
+        writeStoredLkpChoiceMode(nextMode);
+        if (wrap) {
+          applyLkpChoiceModeToWrap(wrap, nextMode, true);
+        } else {
+          cmodeBtn.dataset.lkpCmode = nextMode;
+          cmodeBtn.setAttribute('data-lkp-mode', nextMode);
+          cmodeBtn.setAttribute('aria-pressed', nextMode === 'send' ? 'true' : 'false');
+          cmodeBtn.textContent = nextMode === 'send' ? 'Gửi thẳng' : 'Điền ô';
+        }
+        return;
+      }
+
+      // 2. Kính Giới V2.1 action choice button (button[data-lkp-send])
+      const sendBtn = target.closest?.('button[data-lkp-send]') as
+        | HTMLButtonElement
+        | null;
+      if (sendBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const rawAttr = (sendBtn.getAttribute('data-lkp-send') || '').trim();
+        const fallbackText = (
+          sendBtn.querySelector('.lkp-ch-txt, .lkp-ch-t, .lkp-ch-body')
+            ?.textContent ||
+          sendBtn.textContent ||
+          ''
+        ).trim();
+        const choiceText =
+          rawAttr && rawAttr !== '1' && rawAttr.toLowerCase() !== 'true'
+            ? rawAttr
+            : fallbackText;
+        if (!choiceText) return;
+
+        const wrap = sendBtn.closest('.lkp-ch-wrap') as HTMLElement | null;
+        const mode = resolveLkpChoiceModeFromWrap(wrap);
+
+        sendBtn.setAttribute('data-lkp-done', '1');
+        sendBtn.setAttribute('aria-pressed', 'true');
+
+        dispatchLkpChoiceAction(choiceText, isGenerating ? 'fill' : mode);
+        return;
+      }
+
+      // 3. Ark Lite clickable character highlight button
+      const charBtn = target.closest?.('button[data-ark-char]') as
         | HTMLElement
         | null;
       const charName = charBtn?.dataset?.arkChar;
@@ -1930,7 +3418,7 @@ export const ChatMessage = memo(function ChatMessage({
         onCharacterClick(charName);
       }
     },
-    [onCharacterClick],
+    [onCharacterClick, isGenerating],
   );
 
   // Memoize story beat slots so beat image cards never re-create unnecessarily
@@ -2494,7 +3982,7 @@ export const ChatMessage = memo(function ChatMessage({
         ) : (
           <>
             {/* Preset / Thinking / Draft Stage Panel — conditionally mounted (0 hidden DOM when closed) */}
-            {!showRawTags && parsedAi.draftText && (
+            {!showRawTags && parsedAi.draftText && !lkpRendered?.hasCotBox && (
               <div
                 className={`mb-4 overflow-hidden rounded-xl ring-1 ring-inset transition-colors ${
                   isStreamingCurrentPage && parsedAi.inDraftPhase
@@ -2608,7 +4096,8 @@ export const ChatMessage = memo(function ChatMessage({
             {/* Main Story Narrative — compiled into 1 single static sanitized HTML block (>90% fewer React nodes) */}
             {!showRawTags &&
             isStreamingCurrentPage &&
-            !parsedAi.hasMainStory ? (
+            !parsedAi.hasMainStory &&
+            !lkpRendered ? (
               !parsedAi.draftText && (
                 <p className="stream-text-breathing py-1 text-sm text-slate-400">
                   {genPhase === 'receiving'
@@ -2625,7 +4114,29 @@ export const ChatMessage = memo(function ChatMessage({
                 {beatSlots.openingSlot && (
                   <div className="mb-4">{beatSlots.openingSlot}</div>
                 )}
-                {mainStorySegments ? (
+                {lkpRendered ? (
+                  <>
+                    {lkpFatePortals.html === lkpRendered.html &&
+                      lkpFatePortals.slots.map(({ index, el }) => {
+                        const blocks = lkpRendered.fateBlocks[index];
+                        if (!blocks) return null;
+                        return createPortal(
+                          <FateUiRenderer blocks={blocks} />,
+                          el,
+                          `lkp_fate_${turn.id}_${index}`,
+                        );
+                      })}
+                    <div
+                      ref={lkpRootRef}
+                      className="lkp-render-root min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[15.5px] sm:text-[16px] leading-[1.8] text-slate-200/95 selection:bg-sky-400/25"
+                      onClick={handleDelegatedProseClick}
+                      dangerouslySetInnerHTML={{ __html: lkpRendered.html }}
+                    />
+                    {beatSlots.middleSlot && (
+                      <div className="my-4">{beatSlots.middleSlot}</div>
+                    )}
+                  </>
+                ) : mainStorySegments ? (
                   <>
                     <div className="min-w-0 max-w-full space-y-2">
                       {mainStorySegments.top.map((seg, sIdx) =>
@@ -2741,9 +4252,9 @@ export const ChatMessage = memo(function ChatMessage({
               )}
 
             {/* Detailed MVU / Post-Meta Block — 0 DOM mounted when closed */}
-            {showPostMeta && parsedAi.metaText && (
+            {showPostMeta && regexFilteredMetaText && (
               <div className="mt-4 min-w-0 max-w-full rounded-xl border border-dashed border-white/[0.12] bg-[#101828]/80 p-3 font-mono text-xs whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-slate-400">
-                {parsedAi.metaText}
+                {regexFilteredMetaText}
               </div>
             )}
 

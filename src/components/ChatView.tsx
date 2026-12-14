@@ -78,6 +78,7 @@ import {
   type ShowbizContractItem,
   type ShowbizPhoneApiConfig,
   type ShowbizPhoneState,
+  type SillyTavernPresetPack,
   type StoryImageConfig,
   type StoryImageGenerationProgress,
   type StoryImageItem,
@@ -86,7 +87,15 @@ import {
   type Turn,
   type ViewName,
 } from '../types/ark';
-import { getActiveSillyTavernPreset } from '../utils/sillyTavernPreset';
+import {
+  getActiveSillyTavernPreset,
+  hasLkPrismMeta,
+  hasSillyTavernChoicesEnabled,
+} from '../utils/sillyTavernPreset';
+import {
+  KinhGioiFloatingOrb,
+  KinhGioiStudioModal,
+} from './KinhGioiStudioModal';
 import {
   generateCultivationRankingsWithAi,
   getMemorySessionKey,
@@ -693,6 +702,52 @@ export const ChatView = memo(function ChatView({
     () => getActiveSillyTavernPreset(appState.tawaPreset),
     [appState.tawaPreset],
   );
+  const activeLkPrismPack = useMemo(
+    () =>
+      activeStPresetSummary.pack && hasLkPrismMeta(activeStPresetSummary.pack)
+        ? activeStPresetSummary.pack
+        : null,
+    [activeStPresetSummary.pack],
+  );
+  const isStChoicesActive = useMemo(
+    () => hasSillyTavernChoicesEnabled(activeStPresetSummary.pack),
+    [activeStPresetSummary.pack],
+  );
+  const [kgStudioOpen, setKgStudioOpen] = useState(false);
+
+  useEffect(() => {
+    if (!activeLkPrismPack && kgStudioOpen) {
+      setKgStudioOpen(false);
+    }
+  }, [activeLkPrismPack, kgStudioOpen]);
+
+  const handleUpdateActivePrismPack = useCallback(
+    (updater: (prevPack: SillyTavernPresetPack) => SillyTavernPresetPack) => {
+      onApplyRootState?.((prev) => {
+        const packs = Array.isArray(prev.tawaPreset?.sillyTavernPresets)
+          ? prev.tawaPreset.sillyTavernPresets
+          : [];
+        const activeId = prev.tawaPreset?.activeSillyTavernPresetId;
+        if (!activeId) return prev;
+        let changed = false;
+        const nextPacks = packs.map((p) => {
+          if (p.id !== activeId) return p;
+          changed = true;
+          return updater(p);
+        });
+        if (!changed) return prev;
+        return {
+          ...prev,
+          tawaPreset: {
+            ...prev.tawaPreset,
+            sillyTavernPresets: nextPacks,
+          },
+        };
+      }, 'kinh_gioi_studio');
+    },
+    [onApplyRootState],
+  );
+
   const submitLockRef = useRef<boolean>(false);
   const aiSuggestLockRef = useRef<boolean>(false);
   const storyImgLockRef = useRef<boolean>(false);
@@ -2830,7 +2885,9 @@ export const ChatView = memo(function ChatView({
     return embeddedLkSuggestions;
   }, [aiSuggestions, embeddedLkSuggestions]);
 
-  // Tự động mở hộp Gợi ý khi lượt hiện tại có lựa chọn <lk_choices> mới (nhưng tôn trọng nếu người chơi tự đóng)
+  // Tự động mở hộp Gợi ý khi lượt hiện tại có lựa chọn <lk_choices> mới,
+  // NHƯNG tự ẩn mặc định nếu Preset SillyTavern đang bật thẻ lựa chọn (ui_choices_enabled / <lk_choices>)
+  // để tránh trùng 2 bảng lựa chọn trên điện thoại (vẫn giữ nút mở thủ công trong khung nhập).
   const lastAutoOpenedLkKeyRef = useRef<string>('');
   const lkChoicesAutoKey = useMemo(() => {
     if (!embeddedLkSuggestions.length) return '';
@@ -2838,11 +2895,15 @@ export const ChatView = memo(function ChatView({
   }, [currentTurn?.id, safePage, embeddedLkSuggestions]);
 
   useEffect(() => {
+    if (isStChoicesActive) {
+      setSuggestionsOpen(false);
+      return;
+    }
     if (!lkChoicesAutoKey || isUtilityScreenOpen) return;
     if (lastAutoOpenedLkKeyRef.current === lkChoicesAutoKey) return;
     lastAutoOpenedLkKeyRef.current = lkChoicesAutoKey;
     setSuggestionsOpen(true);
-  }, [lkChoicesAutoKey, isUtilityScreenOpen]);
+  }, [lkChoicesAutoKey, isUtilityScreenOpen, isStChoicesActive]);
 
   const displayedSuggestions = useMemo(() => {
     if (!suggestionsOpen) return [] as TurnSuggestionItem[];
@@ -6428,7 +6489,11 @@ export const ChatView = memo(function ChatView({
           suggestionsOpen={suggestionsOpen}
           onToggleSuggestions={handleToggleSuggestions}
           isGeneratingSuggestions={isGeneratingSuggestions}
-          activeSuggestionsCount={activeSuggestions.length}
+          activeSuggestionsCount={
+            isStChoicesActive && aiSuggestions.length === 0
+              ? 0
+              : activeSuggestions.length
+          }
           displayedSuggestions={displayedSuggestions}
           aiSuggestionMode={aiSuggestionMode}
           onToggleSuggestionMode={handleToggleSuggestionMode}
@@ -7193,6 +7258,23 @@ export const ChatView = memo(function ChatView({
           memoryBackfillProgress={memoryBackfillProgress}
           onStartMemoryBackfill={onStartMemoryBackfill}
           onStopMemoryBackfill={onStopMemoryBackfill}
+        />
+      )}
+
+      {activeLkPrismPack && !kgStudioOpen && (
+        <KinhGioiFloatingOrb
+          onOpen={() => setKgStudioOpen(true)}
+          presetName={activeLkPrismPack.name}
+        />
+      )}
+
+      {activeLkPrismPack && (
+        <KinhGioiStudioModal
+          open={kgStudioOpen}
+          onClose={() => setKgStudioOpen(false)}
+          pack={activeLkPrismPack}
+          onUpdatePack={handleUpdateActivePrismPack}
+          onNotify={onNotify}
         />
       )}
     </section>

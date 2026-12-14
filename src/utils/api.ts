@@ -54,7 +54,12 @@ import {
   filterWorldLorebookForGenre,
   matchWorldLorebookEntries,
 } from './lorebook';
-import { buildActiveSillyTavernPromptBlocks } from './sillyTavernPreset';
+import {
+  applySillyTavernRegexRules,
+  buildActiveSillyTavernPromptBlocks,
+  ST_NO_LEGACY_PARALLEL_DIRECTIVE,
+  stripLegacyParallelWorldBlock,
+} from './sillyTavernPreset';
 import { mergeWithOnePieceBuiltInLorebook } from '../data/onePieceBuiltInLorebook';
 import { mergeWithTuTienBuiltInLorebook } from '../data/tuTienBuiltInLorebook';
 import { mergeWithPokemonBuiltInLorebook } from '../data/pokemonBuiltInLorebook';
@@ -142,9 +147,12 @@ import {
 } from '../data/pokemonCatalog';
 import {
   buildDefaultMcPersonalityRuleBlock,
+  buildLinearTimelineAnchorLine,
   buildMvuSystemPromptDirective,
   getMvuEligibility,
   hasExplicitCustomMcPersonality,
+  LINEAR_TIMELINE_LOCK_DIRECTIVE,
+  resolveLatestTimelineAnchor,
   resolveMvuSnapshotForPage,
 } from './mvuState';
 import {
@@ -1838,21 +1846,31 @@ function buildProportionalResponseLengthRule(
     isMartialOrCultivation?: boolean;
     entitiesNote?: string;
     compact?: boolean;
+    suppressLegacyParallelWorld?: boolean;
   },
 ): string {
   const spec = resolveResponseLengthTierSpec(responseLengthTokens);
+  const suppressParallel = Boolean(options?.suppressLegacyParallelWorld);
 
   if (options?.compact) {
     if (spec.tier === 'compact') {
-      return `4. NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${spec.budgetLabel}): Viết gọn nhịp (${spec.wordRangeLabel}), tập trung vào hành động và đối thoại chính để phản hồi nhanh, khép lượt trọn vẹn với bảng HUD (nếu có), khối [Thế giới song song] (2–4 gạch đầu dòng súc tích) và thẻ cuối lượt.`;
+      return suppressParallel
+        ? `4. NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${spec.budgetLabel}): Viết gọn nhịp (${spec.wordRangeLabel}), tập trung vào hành động và đối thoại chính để phản hồi nhanh, khép lượt trọn vẹn với bảng HUD (nếu có) và đúng cấu trúc thẻ cuối lượt.`
+        : `4. NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${spec.budgetLabel}): Viết gọn nhịp (${spec.wordRangeLabel}), tập trung vào hành động và đối thoại chính để phản hồi nhanh, khép lượt trọn vẹn với bảng HUD (nếu có), khối [Thế giới song song] (2–4 gạch đầu dòng súc tích) và thẻ cuối lượt.`;
     }
     if (spec.tier === 'balanced') {
-      return `4. NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${spec.budgetLabel}): Viết cân đối (${spec.wordRangeLabel}) với đủ miêu tả không khí, đối thoại và diễn biến hợp lý trước khi khép cảnh, luôn chừa đủ token cuối lượt để xuất trọn HUD (nếu có), [Thế giới song song] và thẻ cuối lượt.`;
+      return suppressParallel
+        ? `4. NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${spec.budgetLabel}): Viết cân đối (${spec.wordRangeLabel}) với đủ miêu tả không khí, đối thoại và diễn biến hợp lý trước khi khép cảnh, luôn chừa đủ token cuối lượt để xuất trọn HUD (nếu có) và cấu trúc thẻ cuối lượt.`
+        : `4. NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${spec.budgetLabel}): Viết cân đối (${spec.wordRangeLabel}) với đủ miêu tả không khí, đối thoại và diễn biến hợp lý trước khi khép cảnh, luôn chừa đủ token cuối lượt để xuất trọn HUD (nếu có), [Thế giới song song] và thẻ cuối lượt.`;
     }
     if (spec.tier === 'medium_deep') {
-      return `4. NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${spec.budgetLabel}): Triển khai chiều sâu vừa đủ (${spec.wordRangeLabel}) với đầy đủ miêu tả không khí, tâm lý, đối thoại nhiều nhịp qua lại và diễn biến trọn vẹn trước khi khép cảnh — TUYỆT ĐỐI KHÔNG tự kết cảnh sớm quanh ~1.500 chữ; chừa đủ token ở cuối để xuất trọn HUD (nếu có), [Thế giới song song] và thẻ cuối lượt.`;
+      return suppressParallel
+        ? `4. NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${spec.budgetLabel}): Triển khai chiều sâu vừa đủ (${spec.wordRangeLabel}) với đầy đủ miêu tả không khí, tâm lý, đối thoại nhiều nhịp qua lại và diễn biến trọn vẹn trước khi khép cảnh — TUYỆT ĐỐI KHÔNG tự kết cảnh sớm quanh ~1.500 chữ; chừa đủ token ở cuối để xuất trọn HUD (nếu có) và cấu trúc thẻ cuối lượt.`
+        : `4. NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${spec.budgetLabel}): Triển khai chiều sâu vừa đủ (${spec.wordRangeLabel}) với đầy đủ miêu tả không khí, tâm lý, đối thoại nhiều nhịp qua lại và diễn biến trọn vẹn trước khi khép cảnh — TUYỆT ĐỐI KHÔNG tự kết cảnh sớm quanh ~1.500 chữ; chừa đủ token ở cuối để xuất trọn HUD (nếu có), [Thế giới song song] và thẻ cuối lượt.`;
     }
-    return `4. NHỊP ĐỘ DÀI MỞ RỘNG THEO RESPONSE LENGTH (${spec.budgetLabel}): Mở rộng mạch tự sự giàu chi tiết, khắc họa sâu cảnh vật, nội tâm, nhiều tầng đối thoại và biến cố nối tiếp (${spec.wordRangeLabel} — tuyệt đối không kết cảnh sớm ở ~1.500 chữ). Đồng thời kiểm soát nhịp kết để KHÔNG bị cắt ngang cần nối đuôi và LUÔN chừa đủ token ở cuối (~1.200–1.800 tokens cuối) cho trọn vẹn bảng HUD (nếu có), khối [Thế giới song song] (2–4 gạch đầu dòng súc tích), <mvu_state> và <lk_choices> trong MỘT lượt duy nhất.`;
+    return suppressParallel
+      ? `4. NHỊP ĐỘ DÀI MỞ RỘNG THEO RESPONSE LENGTH (${spec.budgetLabel}): Mở rộng mạch tự sự giàu chi tiết, khắc họa sâu cảnh vật, nội tâm, nhiều tầng đối thoại và biến cố nối tiếp (${spec.wordRangeLabel} — tuyệt đối không kết cảnh sớm ở ~1.500 chữ). Đồng thời kiểm soát nhịp kết để KHÔNG bị cắt ngang cần nối đuôi và LUÔN chừa đủ token ở cuối (~1.200–1.800 tokens cuối) cho trọn vẹn bảng HUD (nếu có), các thẻ của Preset hiện hành, <mvu_state> và <lk_choices> trong MỘT lượt duy nhất.`
+      : `4. NHỊP ĐỘ DÀI MỞ RỘNG THEO RESPONSE LENGTH (${spec.budgetLabel}): Mở rộng mạch tự sự giàu chi tiết, khắc họa sâu cảnh vật, nội tâm, nhiều tầng đối thoại và biến cố nối tiếp (${spec.wordRangeLabel} — tuyệt đối không kết cảnh sớm ở ~1.500 chữ). Đồng thời kiểm soát nhịp kết để KHÔNG bị cắt ngang cần nối đuôi và LUÔN chừa đủ token ở cuối (~1.200–1.800 tokens cuối) cho trọn vẹn bảng HUD (nếu có), khối [Thế giới song song] (2–4 gạch đầu dòng súc tích), <mvu_state> và <lk_choices> trong MỘT lượt duy nhất.`;
   }
 
   const lines: string[] = [
@@ -1860,11 +1878,15 @@ function buildProportionalResponseLengthRule(
   ];
   if (spec.tier === 'compact') {
     lines.push(
-      `1. MỨC GỌN NHẸ (${spec.budgetLabel} <= 4.600 tokens): Viết gọn nhịp trong khoảng ${spec.wordRangeLabel}, tập trung vào hành động cốt lõi và đối thoại chính để phản hồi nhanh, mạch lạc; vẫn đủ chỗ xuất trọn HUD (nếu có) + [Thế giới song song] + thẻ cuối lượt.`,
+      suppressParallel
+        ? `1. MỨC GỌN NHẸ (${spec.budgetLabel} <= 4.600 tokens): Viết gọn nhịp trong khoảng ${spec.wordRangeLabel}, tập trung vào hành động cốt lõi và đối thoại chính để phản hồi nhanh, mạch lạc; vẫn đủ chỗ xuất trọn HUD (nếu có) + các thẻ cuối lượt.`
+        : `1. MỨC GỌN NHẸ (${spec.budgetLabel} <= 4.600 tokens): Viết gọn nhịp trong khoảng ${spec.wordRangeLabel}, tập trung vào hành động cốt lõi và đối thoại chính để phản hồi nhanh, mạch lạc; vẫn đủ chỗ xuất trọn HUD (nếu có) + [Thế giới song song] + thẻ cuối lượt.`,
     );
   } else if (spec.tier === 'balanced') {
     lines.push(
-      `1. MỨC CÂN BẰNG (${spec.budgetLabel}): Triển khai khoảng ${spec.wordRangeLabel}, cân đối giữa miêu tả bối cảnh, tâm lý và đối thoại nhiều nhịp trước khi khép cảnh, chừa đủ token cuối lượt cho HUD, [Thế giới song song] và thẻ cuối lượt.`,
+      suppressParallel
+        ? `1. MỨC CÂN BẰNG (${spec.budgetLabel}): Triển khai khoảng ${spec.wordRangeLabel}, cân đối giữa miêu tả bối cảnh, tâm lý và đối thoại nhiều nhịp trước khi khép cảnh, chừa đủ token cuối lượt cho HUD (nếu có) và thẻ cuối lượt.`
+        : `1. MỨC CÂN BẰNG (${spec.budgetLabel}): Triển khai khoảng ${spec.wordRangeLabel}, cân đối giữa miêu tả bối cảnh, tâm lý và đối thoại nhiều nhịp trước khi khép cảnh, chừa đủ token cuối lượt cho HUD, [Thế giới song song] và thẻ cuối lượt.`,
     );
   } else if (spec.tier === 'medium_deep') {
     lines.push(
@@ -1879,11 +1901,15 @@ function buildProportionalResponseLengthRule(
       options?.isMartialOrCultivation
         ? '2. CHẤT LIỆU TỰ SỰ SÂU RỘNG: Đi sâu không gian tu hành/giao chiến, khí cơ, tâm cảnh, nhiều tầng đấu trí và đối đáp thực chất theo Lorebook (không lặp ý sáo rỗng).'
         : '2. CHẤT LIỆU TỰ SỰ SÂU RỘNG: Đi sâu miêu tả bối cảnh đa tầng, diễn biến nội tâm, nhiều lượt đối thoại thực chất và chuỗi tình tiết nối tiếp tự nhiên (không tóm tắt lướt, không lặp ý sáo rỗng).',
-      '3. KHÓA AN TOÀN CUỐI LƯỢT (KHÔNG DÙNG NỐI ĐUÔI): Chủ động khép mạch chính văn đúng lúc khi đã chạm ngưỡng ~4.500 – 7.500 chữ để LUÔN chừa dư ít nhất ~1.200 – 1.800 tokens cuối cùng cho bảng HUD (nếu có), khối [Thế giới song song], <mvu_state> / <UpdateVariable> và <lk_choices> — tuyệt đối không để tràn hết ngân sách khiến kết lượt bị cắt ngang.',
+      suppressParallel
+        ? '3. KHÓA AN TOÀN CUỐI LƯỢT (KHÔNG DÙNG NỐI ĐUÔI): Chủ động khép mạch chính văn đúng lúc khi đã chạm ngưỡng ~4.500 – 7.500 chữ để LUÔN chừa dư ít nhất ~1.200 – 1.800 tokens cuối cùng cho bảng HUD (nếu có), các thẻ của Preset hiện hành, <mvu_state> / <UpdateVariable> và <lk_choices> — tuyệt đối không để tràn hết ngân sách khiến kết lượt bị cắt ngang.'
+        : '3. KHÓA AN TOÀN CUỐI LƯỢT (KHÔNG DÙNG NỐI ĐUÔI): Chủ động khép mạch chính văn đúng lúc khi đã chạm ngưỡng ~4.500 – 7.500 chữ để LUÔN chừa dư ít nhất ~1.200 – 1.800 tokens cuối cùng cho bảng HUD (nếu có), khối [Thế giới song song], <mvu_state> / <UpdateVariable> và <lk_choices> — tuyệt đối không để tràn hết ngân sách khiến kết lượt bị cắt ngang.',
     );
   }
   lines.push(
-    '• Thứ tự cuối lượt: Hoàn tất chính văn → xuất bảng HUD trạng thái (nếu chế độ có HUD) → ngay sau HUD xuất khối [Thế giới song song] (2–4 gạch đầu dòng súc tích) → cuối cùng mới tới thẻ hệ thống (<mvu_state> / <UpdateVariable> / <lk_choices>).',
+    suppressParallel
+      ? '• Thứ tự cuối lượt: Hoàn tất chính văn → xuất đúng cấu trúc thẻ cuối lượt của Preset SillyTavern hiện hành (và bảng HUD / <mvu_state> / <UpdateVariable> / <lk_choices> nếu áp dụng).'
+      : '• Thứ tự cuối lượt: Hoàn tất chính văn → xuất bảng HUD trạng thái (nếu chế độ có HUD) → ngay sau HUD xuất khối [Thế giới song song] (2–4 gạch đầu dòng súc tích) → cuối cùng mới tới thẻ hệ thống (<mvu_state> / <UpdateVariable> / <lk_choices>).',
   );
   if (options?.entitiesNote) {
     lines.push(`Ghi chú thực thể & bối cảnh: ${options.entitiesNote}`);
@@ -3496,6 +3522,7 @@ export function buildMessagesPayload(
     persona: stMacroPersona,
     scenario: stMacroScenario,
   });
+  const isStPresetActive = Boolean(activeStBlocks.packName);
   let injectedStPreHistory = false;
   let injectedStPostHistory = false;
 
@@ -3590,9 +3617,12 @@ export function buildMessagesPayload(
             past.user && isOlder && shouldBudgetOlderTurns && past.user.length > 850
               ? trimToCleanSentence(past.user, 850)
               : past.user || '';
-          const userContent = [basePastUser, pastVisualLog]
+          const rawUserContent = [basePastUser, pastVisualLog]
             .filter(Boolean)
             .join('\n');
+          const userContent = rawUserContent
+            ? applySillyTavernRegexRules(rawUserContent, 'prompt')
+            : '';
           if (userContent) {
             historyMsgEntries.push({
               msgIdx: msgs.length,
@@ -3604,19 +3634,26 @@ export function buildMessagesPayload(
         }
         if (past.assistant) {
           const cleanAuditPast = stripHiddenSceneAuditTags(past.assistant);
+          const parallelCleanedPast = isStPresetActive
+            ? stripLegacyParallelWorldBlock(cleanAuditPast || past.assistant)
+            : cleanAuditPast || past.assistant;
           const rawAssistantWindow =
             isOlder && shouldBudgetOlderTurns
-              ? compactOlderHistoryProse(cleanAuditPast || past.assistant, perOlderAssistantCap)
+              ? compactOlderHistoryProse(parallelCleanedPast, perOlderAssistantCap)
               : isOlder
-                ? stripStoryPlanningAndMeta(cleanAuditPast || past.assistant) || cleanAuditPast || past.assistant
-                : cleanAuditPast || past.assistant;
-          const assistantContent = eidolonMetaForContextScrub
+                ? stripStoryPlanningAndMeta(parallelCleanedPast) || parallelCleanedPast
+                : parallelCleanedPast;
+          const scrubbedAssistantContent = eidolonMetaForContextScrub
             ? scrubEidolonDriftedText(
                 rawAssistantWindow,
                 eidolonMetaForContextScrub,
                 eidolonHistorySliceForContext,
               )
             : rawAssistantWindow;
+          const assistantContent = applySillyTavernRegexRules(
+            scrubbedAssistantContent,
+            'prompt',
+          );
           historyMsgEntries.push({
             msgIdx: msgs.length,
             turnIdx: i,
@@ -3628,7 +3665,7 @@ export function buildMessagesPayload(
       if (isExpandedResponseBudget && turnIndex > start) {
         msgs.push({
           role: 'system',
-          content: `[NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel} → ${responseLengthTier.wordRangeLabel})]: Các lượt trợ lý trong lịch sử phía trên chỉ để giữ mạch cốt truyện và tính cách — TUYỆT ĐỐI KHÔNG tự động thu ngắn hay kết cảnh sớm ở mức ~1.500 chữ theo độ dài lượt cũ; hãy triển khai chính văn tự nhiên đạt tầm ${responseLengthTier.wordRangeLabel}${responseLengthTier.tier === 'epic' ? ', đồng thời chủ động chừa đủ token cuối cho HUD, [Thế giới song song], <mvu_state> và <lk_choices> trong cùng 1 lượt' : ''}.`,
+          content: `[NHỊP ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel} → ${responseLengthTier.wordRangeLabel})]: Các lượt trợ lý trong lịch sử phía trên chỉ để giữ mạch cốt truyện và tính cách — TUYỆT ĐỐI KHÔNG tự động thu ngắn hay kết cảnh sớm ở mức ~1.500 chữ theo độ dài lượt cũ; hãy triển khai chính văn tự nhiên đạt tầm ${responseLengthTier.wordRangeLabel}${responseLengthTier.tier === 'epic' ? (isStPresetActive ? ', đồng thời chủ động chừa đủ token cuối cho các thẻ cuối lượt của Preset hiện hành, HUD (nếu có), <mvu_state> và <lk_choices> trong cùng 1 lượt' : ', đồng thời chủ động chừa đủ token cuối cho HUD, [Thế giới song song], <mvu_state> và <lk_choices> trong cùng 1 lượt') : ''}.`,
         });
       }
       if (activeStBlocks.postHistoryText && !injectedStPostHistory) {
@@ -3724,6 +3761,9 @@ export function buildMessagesPayload(
     },
   ];
   for (const fallbackMod of legacyCoreFallbacks) {
+    if (isStPresetActive && fallbackMod.id === PARALLEL_WORLD_MODULE_ID) {
+      continue;
+    }
     const existsInPreset = presetModulesList.some(
       (m) =>
         Boolean(m) &&
@@ -3800,6 +3840,7 @@ export function buildMessagesPayload(
   const pacingLines = buildProportionalResponseLengthRule(responseLengthTokens, {
     isMartialOrCultivation,
     entitiesNote: state.context?.entitiesNote,
+    suppressLegacyParallelWorld: isStPresetActive,
   });
   if (pacingLines) {
     msgs.push({ role: 'system', content: pacingLines });
@@ -4200,9 +4241,16 @@ export function buildMessagesPayload(
       '1. Bắt đầu viết CHÍNH VĂN NGAY LẬP TỨC bằng tiếng Việt tự nhiên (KHÔNG mở đầu bằng khối gom Tiếng lòng hay tóm tắt dàn ý).',
       '2. TUYỆT ĐỐI KHÔNG tự độc thoại, lập dàn ý, suy nghĩ hay phân tích bối cảnh bằng tiếng Anh (cấm hoàn toàn mọi đoạn meta tiếng Anh như "Thinking Process", "Examining the World", "Let\'s plan...", "Stage 1...", "Drafting..."). (Lưu ý: Nếu [QUY TẮC RIÊNG] của người chơi yêu cầu hội thoại, lời bài hát/lyric hoặc tương tác bằng tiếng Anh TRONG chính văn thì BẮT BUỘC tuân thủ quy tắc đó).',
       '3. ĐẶT ĐÚNG VỊ TRÍ TIẾNG LÒNG: Khi dùng thẻ <wave_mind>...</wave_mind> (hoặc đoạn ngắn *in nghiêng* khi ở chế độ hòa vào chính văn), mỗi nhịp chỉ gói gọn đúng 2–4 câu tiếng lòng bằng tiếng Việt và BẮT BUỘC đặt xen kẽ ngay tại ĐÚNG câu thoại, hành động hoặc khoảnh khắc cảm xúc tương ứng bên trong thân bài chính văn — TUYỆT ĐỐI CẤM gom dồn toàn bộ Tiếng lòng vào đầu trang hay cuối trang.',
-      buildProportionalResponseLengthRule(responseLengthTokens, { compact: true }),
+      buildProportionalResponseLengthRule(responseLengthTokens, {
+        compact: true,
+        suppressLegacyParallelWorld: isStPresetActive,
+      }),
       '5. TUYỆT ĐỐI KHÔNG bọc chính văn hay bất kỳ bảng trạng thái/HUD cuối lượt nào bằng ```markdown, ```text, ```md hay cặp dấu ``` — xuất trực tiếp từng dòng văn bản thuần.',
-      '6. THỨ TỰ CUỐI MỖI LƯỢT & KHÔI PHỤC [Thế giới song song] NGAY SAU HUD: Sau khi hoàn tất chính văn → (a) cập nhật đủ bảng HUD trạng thái nếu chế độ có HUD → (b) NGAY SAU bảng HUD trạng thái, BẮT BUỘC xuất khối độc lập `[Thế giới song song]` (2–4 gạch đầu dòng súc tích về diễn biến bên ngoài / đồng đạo / sự kiện song song với MC, có thể đặt tiêu đề `[Thế giới song song]` hoặc bọc trong `<wave_parallel>...</wave_parallel>` nhưng TUYỆT ĐỐI tách riêng ngoài bảng HUD) → (c) xuất thẻ biến `<mvu_state>` / `<UpdateVariable>` (nếu dùng) và `<lk_choices>`.',
+      ...(isStPresetActive
+        ? []
+        : [
+            '6. THỨ TỰ CUỐI MỖI LƯỢT & KHÔI PHỤC [Thế giới song song] NGAY SAU HUD: Sau khi hoàn tất chính văn → (a) cập nhật đủ bảng HUD trạng thái nếu chế độ có HUD → (b) NGAY SAU bảng HUD trạng thái, BẮT BUỘC xuất khối độc lập `[Thế giới song song]` (2–4 gạch đầu dòng súc tích về diễn biến bên ngoài / đồng đạo / sự kiện song song với MC, có thể đặt tiêu đề `[Thế giới song song]` hoặc bọc trong `<wave_parallel>...</wave_parallel>` nhưng TUYỆT ĐỐI tách riêng ngoài bảng HUD) → (c) xuất thẻ biến `<mvu_state>` / `<UpdateVariable>` (nếu dùng) và `<lk_choices>`.',
+          ]),
     ].join('\n'),
   });
 
@@ -4395,7 +4443,9 @@ export function buildMessagesPayload(
                 '- KHÔNG BÃI FARM QUÁI: Tuyệt đối không tạo bãi quái spawn cày cấp; tập trung thám hiểm, săn linh thảo/linh khoáng/linh thú tự nhiên có chu kỳ hồi phục sinh thái, Kỳ Ngộ bằng chữ phân nhánh có rủi ro thật và Đấu Giá Hội định kỳ (kèm rủi ro bị nhòm ngó/tranh đoạt ngoài khu an toàn).',
                 '- KHỞI ĐẦU CHƯA VÀO TÔNG MÔN & TỬ VONG TỔN THẤT NẶNG: Giữ đúng thân phận Tán Tu cho đến khi đạt điều kiện thực tế vào Tông Môn; tử vong rơi phần lớn tài nguyên, tổn căn cơ/tiến độ và khóa thần thức 24h thực.',
                 '- NHẬP VAI TU TIÊN 100% & KHÔNG SPAWN RANDOM BẠN CŨ: CẤM để NPC hay lời dẫn trong Linh Giới nhắc tới "người chơi", "game", "server", "thế giới khác", "level", "EXP", "cày cấp" hay "NPC". CẤM tự bịa bạn cũ/đồng hành giả không có trong hồ sơ/lorebook/lượt dẫn và CẤM dùng tên khuôn mẫu (`Kaelen, Dante, Sera, Elara, Lyra...`).',
-                '- XUẤT ĐỦ BẢNG HUD VĂN BẢN THUẦN `⛰️ [THÁI SƠ LINH GIỚI · TU TIÊN VRMMO HUD]` (KHÔNG BACKTICK), NGAY SAU ĐÓ XUẤT KHỐI ĐỘC LẬP `[Thế giới song song]` (2–4 GẠCH ĐẦU DÒNG SÚC TÍCH VỀ ĐỒNG ĐẠO/SỰ KIỆN BÊN NGOÀI) RỒI MỚI ĐẾN `<mvu_state>` ĐỒNG BỘ 1-1.',
+                isStPresetActive
+                  ? '- XUẤT ĐỦ BẢNG HUD VĂN BẢN THUẦN `⛰️ [THÁI SƠ LINH GIỚI · TU TIÊN VRMMO HUD]` (KHÔNG BACKTICK) VÀ `<mvu_state>` ĐỒNG BỘ 1-1 (dùng đúng cấu trúc thẻ của Preset SillyTavern hiện hành, không viết mục `[Thế giới song song]` cũ).'
+                  : '- XUẤT ĐỦ BẢNG HUD VĂN BẢN THUẦN `⛰️ [THÁI SƠ LINH GIỚI · TU TIÊN VRMMO HUD]` (KHÔNG BACKTICK), NGAY SAU ĐÓ XUẤT KHỐI ĐỘC LẬP `[Thế giới song song]` (2–4 GẠCH ĐẦU DÒNG SÚC TÍCH VỀ ĐỒNG ĐẠO/SỰ KIỆN BÊN NGOÀI) RỒI MỚI ĐẾN `<mvu_state>` ĐỒNG BỘ 1-1.',
               ].join('\n')
             : '',
           isEidolonMode
@@ -4410,7 +4460,11 @@ export function buildMessagesPayload(
                 '- KHÓA THỰC THỂ HỢP NHẤT (1 NGƯỜI = 1 BẢN GHI) & KHÓA NGHỀ/GIỚI TÍNH: Tên Thật và Nickname (IGN) của cùng một nhân vật là CÙNG MỘT NGƯỜI (`Tên Thật [IGN: Nickname]` trong `worldState.lockedEntities`) — CẤM tách thành 2 người, CẤM đẩy IGN sang làng khác với Tên Thật, CẤM đổi giới tính hoặc nghề nghiệp/vai trò (`role`) đã lưu qua các chương; không nhét ghi chú trong ngoặc trạng thái vào `name`.',
                 '- HUD VĂN BẢN THUẦN KHÔNG BACKTICK (`): Xuất đủ dòng `📊 Chỉ số & Ẩn:` (kèm `🎯 Điểm tự do: X`), `🗡️ Vũ khí:` và `🛡️ Trang phục & Phụ kiện:` theo 6 ô trang bị; TUYỆT ĐỐI KHÔNG dùng dấu backtick (`) bọc quanh bất kỳ con số hay chỉ số nào trong HUD.',
                 '- QUY TẮC NICKNAME (IGN) TỰ DO THEO LOREBOOK & XÓA BỎ LUẬT ẨN DANH: Khi vào game VRMMO, người chơi và từng nhân vật/NPC tự đặt Nickname (IGN) riêng khớp với tính cách, sở thích, xuất thân, quốc tịch và lorebook riêng của chính họ trong game toàn cầu EIDOLON: Royal Road — KHÔNG gán danh sách tên mẫu cố định và TUYỆT ĐỐI KHÔNG tự bịa nickname thuần Việt cho nhân vật người nước ngoài (trừ khi là người Việt hoặc người chơi tự nhập). ĐÃ BỎ HOÀN TOÀN luật ẩn danh giấu danh tính: bạn bè quen biết ngoài đời và đồng đội biết rõ Tên Thật lẫn IGN của nhau ngay khi vào game, trò chuyện tự nhiên trong nhóm chat chung lẫn trong game — CẤM tự bày trò giấu tên hay chia tách tổ đội.',
-                '- BẮT BUỘC XUẤT KHỐI `[Thế giới song song]` NGAY SAU BẢNG HUD: Sau khi cập nhật xong bảng HUD trạng thái ở cuối lượt, xuất riêng khối `[Thế giới song song]` (2–4 gạch đầu dòng súc tích về diễn biến bên ngoài / đồng đạo / sự kiện song song có căn cứ từ lorebook, hồ sơ, save kế thừa hoặc mạch truyện hiện tại; kèm tóm tắt ngắn gọn tiến độ Main nếu chính văn đang cắt cảnh sang góc nhìn khác) — KHÔNG nhét vào bên trong bảng HUD, TUYỆT ĐỐI KHÔNG tự bịa 3/5 người nổi tiếng ngẫu nhiên và cô lập hoàn toàn khỏi `partyAndRelationships` / `worldState.lockedEntities`.',
+                ...(isStPresetActive
+                  ? []
+                  : [
+                      '- BẮT BUỘC XUẤT KHỐI `[Thế giới song song]` NGAY SAU BẢNG HUD: Sau khi cập nhật xong bảng HUD trạng thái ở cuối lượt, xuất riêng khối `[Thế giới song song]` (2–4 gạch đầu dòng súc tích về diễn biến bên ngoài / đồng đạo / sự kiện song song có căn cứ từ lorebook, hồ sơ, save kế thừa hoặc mạch truyện hiện tại; kèm tóm tắt ngắn gọn tiến độ Main nếu chính văn đang cắt cảnh sang góc nhìn khác) — KHÔNG nhét vào bên trong bảng HUD, TUYỆT ĐỐI KHÔNG tự bịa 3/5 người nổi tiếng ngẫu nhiên và cô lập hoàn toàn khỏi `partyAndRelationships` / `worldState.lockedEntities`.',
+                    ]),
               ]
                 .filter(Boolean)
                 .join('\n')
@@ -4444,21 +4498,31 @@ export function buildMessagesPayload(
     });
   }
 
-  // Bottom high-priority God's-Eye POV Cutaway, Inline Tiếng Lòng & Restored [Thế giới song song] After HUD
+  // Bottom high-priority God's-Eye POV Cutaway, Inline Tiếng Lòng & Restored [Thế giới song song] After HUD (Ark Lite only)
   msgs.push({
     role: 'system',
     content: [
-      isSceneCutOrSeparatePovPrompt
-        ? '[KHÓA CỨNG TỐI THƯỢNG — GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH, ĐẶT ĐÚNG TIẾNG LÒNG & THẾ GIỚI SONG SONG]'
-        : '[KHÓA CỨNG GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH, VỊ TRÍ TIẾNG LÒNG & BẮT BUỘC THẾ GIỚI SONG SONG SAU HUD]',
+      isStPresetActive
+        ? isSceneCutOrSeparatePovPrompt
+          ? '[KHÓA CỨNG TỐI THƯỢNG — GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH & ĐẶT ĐÚNG TIẾNG LÒNG]'
+          : '[KHÓA CỨNG GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH & VỊ TRÍ TIẾNG LÒNG]'
+        : isSceneCutOrSeparatePovPrompt
+          ? '[KHÓA CỨNG TỐI THƯỢNG — GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH, ĐẶT ĐÚNG TIẾNG LÒNG & THẾ GIỚI SONG SONG]'
+          : '[KHÓA CỨNG GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH, VỊ TRÍ TIẾNG LÒNG & BẮT BUỘC THẾ GIỚI SONG SONG SAU HUD]',
       `- GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH (VIẾT SÂU ~1 TRANG — CẤM SƠ SÀI): Khi người chơi cắt cảnh hoặc chuyển góc nhìn sang nhân vật khác (VD: diễn viên Trung, idol Hàn, nghệ sĩ, tu sĩ hoặc NPC trong bối cảnh), TUYỆT ĐỐI KHÔNG viết sơ sài vài câu thoại mà PHẢI triển khai thành một mạch tự sự dài có chiều sâu tương đương ~1 trang đầy đặn theo đúng nhịp mạch truyện hiện tại (đủ không gian, sinh hoạt/hành động, đối thoại nhiều nhịp, tâm lý/tiếng lòng tại chỗ và biến chuyển thực tế). Kể cả khi người chơi không nêu đích danh tên, AI chủ động suy diễn nhân vật/tên thật phù hợp bối cảnh & giữ đúng thực tế/vị thế của họ (không ghép tên nghệ sĩ giả, không dùng tên khuôn mẫu phương Tây như Kaelen, Dante, Sera...${
         state.world?.genre === 'xianxia_vrmmo'
           ? '; trong Tu Tiên VRMMO tự động chuyển tên hiện đại sang tên/đạo hiệu Hán Việt tự nhiên như Kim Jennie → Kim Trân Ni, giữ nhập vai tu tiên 100%, TUYỆT ĐỐI CẤM từ meta "người chơi / thế giới khác / server / game / NPC" và không bịa bạn cũ/đồng hành giả'
           : ''
       }).`,
-      `- CẤM LÔI MAIN VÀO CẢNH CẮT & CẬP NHẬT TIẾN ĐỘ MAIN Ở [Thế giới song song]: Khi cắt cảnh sang NPC lạ / tuyến khác / góc nhìn nhân vật khác, ${exampleMcName}${recentCompanionsForSceneCut.length ? ` cùng người đi cùng (${recentCompanionsForSceneCut.join(', ')})` : ' và người đi cùng'} TUYỆT ĐỐI KHÔNG CÓ MẶT trong khung hình cắt cảnh đó, không đứng gần bên cạnh và không tình cờ chạm mặt nếu chưa có diễn biến di chuyển đặt hai bên vào cùng một chỗ. Thay vào đó, ${exampleMcName} vẫn tự vận hành tiếp nối đúng tiến độ từ trang liền trước ở bối cảnh riêng của mình, và PHẢI tóm tắt ngắn gọn, rõ ràng tiến độ/kết quả ${exampleMcName} đã hoàn thành ở đồng thời gian ngay trong khối [Thế giới song song] ở cuối trang.`,
+      isStPresetActive
+        ? `- CẤM LÔI MAIN VÀO CẢNH CẮT: Khi cắt cảnh sang NPC lạ / tuyến khác / góc nhìn nhân vật khác, ${exampleMcName}${recentCompanionsForSceneCut.length ? ` cùng người đi cùng (${recentCompanionsForSceneCut.join(', ')})` : ' và người đi cùng'} TUYỆT ĐỐI KHÔNG CÓ MẶT trong khung hình cắt cảnh đó, không đứng gần bên cạnh và không tình cờ chạm mặt nếu chưa có diễn biến di chuyển đặt hai bên vào cùng một chỗ. Thay vào đó, ${exampleMcName} vẫn tự vận hành tiếp nối đúng tiến độ từ trang liền trước ở bối cảnh riêng của mình.`
+        : `- CẤM LÔI MAIN VÀO CẢNH CẮT & CẬP NHẬT TIẾN ĐỘ MAIN Ở [Thế giới song song]: Khi cắt cảnh sang NPC lạ / tuyến khác / góc nhìn nhân vật khác, ${exampleMcName}${recentCompanionsForSceneCut.length ? ` cùng người đi cùng (${recentCompanionsForSceneCut.join(', ')})` : ' và người đi cùng'} TUYỆT ĐỐI KHÔNG CÓ MẶT trong khung hình cắt cảnh đó, không đứng gần bên cạnh và không tình cờ chạm mặt nếu chưa có diễn biến di chuyển đặt hai bên vào cùng một chỗ. Thay vào đó, ${exampleMcName} vẫn tự vận hành tiếp nối đúng tiến độ từ trang liền trước ở bối cảnh riêng của mình, và PHẢI tóm tắt ngắn gọn, rõ ràng tiến độ/kết quả ${exampleMcName} đã hoàn thành ở đồng thời gian ngay trong khối [Thế giới song song] ở cuối trang.`,
       `- ĐẶT ĐÚNG VỊ TRÍ TIẾNG LÒNG TRONG MẠCH TRUYỆN: Mọi đoạn Tiếng lòng (<wave_mind>...</wave_mind> hoặc *in nghiêng* theo chế độ đang bật) BẮT BUỘC đặt ngay sát nhịp truyện, hành động, cảm xúc hoặc câu thoại tương ứng trong thân bài chính văn — TUYỆT ĐỐI CẤM gom dồn tất cả Tiếng lòng vào một khối/ô ở cuối trang hay cuối lượt.`,
-      `- BẮT BUỘC XUẤT [Thế giới song song] Ở CUỐI MỖI LƯỢT, NGAY SAU BẢNG HUD TRẠNG THÁI: Sau khi hoàn tất chính văn và cập nhật bảng HUD trạng thái (nếu chế độ có HUD), AI BẮT BUỘC phải xuất khối độc lập \`[Thế giới song song]\` (tách riêng ở bên dưới bảng HUD, có thể bọc \`<wave_parallel>...</wave_parallel>\` hoặc đặt tiêu đề \`[Thế giới song song]\`) gồm **2–4 gạch đầu dòng súc tích** cập nhật diễn biến bên ngoài / đồng đạo / sự kiện song song với ${exampleMcName} (chỉ dùng nhân vật/sự kiện có căn cứ từ lorebook, hồ sơ, save kế thừa hoặc mạch truyện hiện tại; kèm 1 gạch đầu dòng tóm tắt tiến độ ${exampleMcName} nếu chính văn đang cắt cảnh; tách rõ địa điểm & thời điểm, KHÔNG gán suy nghĩ về ${exampleMcName} cho NPC chưa quen, KHÔNG nhét 3/5 người nổi tiếng ngẫu nhiên và cô lập hoàn toàn khỏi \`partyAndRelationships\` / \`worldState.lockedEntities\`).`,
+      ...(isStPresetActive
+        ? []
+        : [
+            `- BẮT BUỘC XUẤT [Thế giới song song] Ở CUỐI MỖI LƯỢT, NGAY SAU BẢNG HUD TRẠNG THÁI: Sau khi hoàn tất chính văn và cập nhật bảng HUD trạng thái (nếu chế độ có HUD), AI BẮT BUỘC phải xuất khối độc lập \`[Thế giới song song]\` (tách riêng ở bên dưới bảng HUD, có thể bọc \`<wave_parallel>...</wave_parallel>\` hoặc đặt tiêu đề \`[Thế giới song song]\`) gồm **2–4 gạch đầu dòng súc tích** cập nhật diễn biến bên ngoài / đồng đạo / sự kiện song song với ${exampleMcName} (chỉ dùng nhân vật/sự kiện có căn cứ từ lorebook, hồ sơ, save kế thừa hoặc mạch truyện hiện tại; kèm 1 gạch đầu dòng tóm tắt tiến độ ${exampleMcName} nếu chính văn đang cắt cảnh; tách rõ địa điểm & thời điểm, KHÔNG gán suy nghĩ về ${exampleMcName} cho NPC chưa quen, KHÔNG nhét 3/5 người nổi tiếng ngẫu nhiên và cô lập hoàn toàn khỏi \`partyAndRelationships\` / \`worldState.lockedEntities\`).`,
+          ]),
     ].join('\n'),
   });
 
@@ -4551,9 +4615,15 @@ export function buildMessagesPayload(
       '- CẤM BUFF TIỀN VÔ CĂN CỨ: TUYỆT ĐỐI CẤM tự ý buff tài sản/ngân lượng của NPC tại đấu giá trường, cửa hàng hay giao dịch; sức chi tiêu phải khớp chặt với cấp bậc, địa vị, cảnh giới và nguồn thu đã có.',
       '- TIẾNG LÒNG CHÂN THỰC VỀ TÚI TIỀN: Các dòng độc thoại nội tâm trong `[💗 Tiếng lòng]` (`<wave_mind>` hoặc chữ nghiêng nội tâm) liên quan đến tiền bạc, mua bán, giá cả phải phản ánh trung thực số dư và khả năng chi trả thực tế của nhân vật tại thời điểm đó.',
       '[QUY TẮC NHẤT QUÁN ĐỊA LÝ & DI CHUYỂN NPC]',
-      '- ĐỐI CHIẾU TỌA ĐỘ TRƯỚC KHI VIẾT: Trước khi viết cảnh có mặt bất kỳ NPC nào hoặc viết khối `[Thế giới song song]`, BẮT BUỘC đối chiếu `Vị trí địa lý hiện tại` của NPC đó trong Hồ sơ NPC Động và diễn biến các trang trước.',
+      isStPresetActive
+        ? '- ĐỐI CHIẾU TỌA ĐỘ TRƯỚC KHI VIẾT: Trước khi viết cảnh có mặt bất kỳ NPC nào, BẮT BUỘC đối chiếu `Vị trí địa lý hiện tại` của NPC đó trong Hồ sơ NPC Động và diễn biến các trang trước.'
+        : '- ĐỐI CHIẾU TỌA ĐỘ TRƯỚC KHI VIẾT: Trước khi viết cảnh có mặt bất kỳ NPC nào hoặc viết khối `[Thế giới song song]`, BẮT BUỘC đối chiếu `Vị trí địa lý hiện tại` của NPC đó trong Hồ sơ NPC Động và diễn biến các trang trước.',
       '- CẤM DỊCH CHUYỂN TỨC THỜI: TUYỆT ĐỐI CẤM để NPC tự nhiên xuất hiện ở một châu lục, thành thị hay vùng đất khác với vị trí đã ghi nhận ở lượt trước nếu chưa đủ thời gian di chuyển thực tế và không có sự kiện hành trình giải thích rõ ràng.',
-      '- TỌA ĐỘ TRONG [Thế giới song song]: Mọi hoạt động của từng NPC trong khối `[Thế giới song song]` ở cuối lượt phải diễn ra đúng tại tọa độ địa lý hiện tại của NPC đó.',
+      ...(isStPresetActive
+        ? []
+        : [
+            '- TỌA ĐỘ TRONG [Thế giới song song]: Mọi hoạt động của từng NPC trong khối `[Thế giới song song]` ở cuối lượt phải diễn ra đúng tại tọa độ địa lý hiện tại của NPC đó.',
+          ]),
       '[TUÂN THỦ TUYỆT ĐỐI Ý ĐỒ HÀNH ĐỘNG & CHỈ THỊ (...) CỦA NGƯỜI CHƠI]',
       '- MỆNH LỆNH CỐT TRUYỆN TỐI CAO: Mọi ghi chú chỉ đạo trong ngoặc đơn `(...)` hoặc lệnh hành động trực tiếp của người chơi là mệnh lệnh tối cao.',
       '- CẤM TỰ Ý THA MẠNG / LÀM MỀM LÒNG: Khi người chơi đã ra lệnh hạ sát, diệt khẩu hoặc đoạt bảo: TUYỆT ĐỐI CẤM tự ý làm mềm lòng nhân vật chính (cho tha mạng, giảng đạo lý, do dự vô lý, hay để mục tiêu trốn thoát bằng trùng hợp ngẫu nhiên). Phải kết liễu dứt khoát và thu chiến lợi phẩm đúng theo ý đồ người chơi.',
@@ -4566,6 +4636,28 @@ export function buildMessagesPayload(
     ]
       .filter(Boolean)
       .join('\n\n'),
+  });
+
+  if (isStPresetActive) {
+    msgs.push({
+      role: 'system',
+      content: ST_NO_LEGACY_PARALLEL_DIRECTIVE,
+    });
+  }
+
+  // Mandatory Linear Timeline Lock (applies to BOTH normal Ark Lite mode and SillyTavern Preset mode)
+  const latestTimelineAnchor = resolveLatestTimelineAnchor({
+    turns: state.turns || [],
+    turnIndex,
+    workingScratchpad: workingScratchpadBlock,
+    fallbackClockLabel: storyClock.enabled
+      ? formatStoryClock(storyClock).fullLabel
+      : '',
+  });
+  const timelineAnchorLine = buildLinearTimelineAnchorLine(latestTimelineAnchor);
+  msgs.push({
+    role: 'system',
+    content: LINEAR_TIMELINE_LOCK_DIRECTIVE,
   });
 
   const rawUserText = hasAttachedImages
@@ -4581,16 +4673,24 @@ export function buildMessagesPayload(
         state.world?.genre === 'xianxia_vrmmo'
           ? ', chuyển sang tên/đạo hiệu Hán Việt tự nhiên và nhập vai tu tiên 100%'
           : ''
-      }); đặt Tiếng lòng đúng nhịp trong thân bài (cấm dồn cuối trang); không kéo ${exampleMcName} vào cảnh cắt mà tóm tắt ngắn gọn tiến độ ${exampleMcName} trong khối [Thế giới song song] ngay sau bảng HUD cuối trang.`
+      }); đặt Tiếng lòng đúng nhịp trong thân bài (cấm dồn cuối trang); không kéo ${exampleMcName} vào cảnh cắt${isStPresetActive ? '.' : ` mà tóm tắt ngắn gọn tiến độ ${exampleMcName} trong khối [Thế giới song song] ngay sau bảng HUD cuối trang.`}`
     : '';
   const tailLengthCue =
     responseLengthTier.tier === 'epic'
-      ? `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Triển khai mạch tự sự giàu chi tiết, khắc họa sâu cảnh vật, nội tâm, nhiều tầng đối thoại và biến cố nối tiếp đạt tầm ${responseLengthTier.wordRangeLabel} (tuyệt đối không kết cảnh sớm ở ~1.500 chữ); đồng thời kiểm soát điểm khép cảnh để LUÔN chừa đủ token ở cuối (~1.200–1.800 tokens) xuất trọn bảng HUD (nếu có), khối [Thế giới song song] ngay dưới HUD, <mvu_state> và <lk_choices> trong 1 lượt duy nhất.`
+      ? isStPresetActive
+        ? `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Triển khai mạch tự sự giàu chi tiết, khắc họa sâu cảnh vật, nội tâm, nhiều tầng đối thoại và biến cố nối tiếp đạt tầm ${responseLengthTier.wordRangeLabel} (tuyệt đối không kết cảnh sớm ở ~1.500 chữ); đồng thời kiểm soát điểm khép cảnh để LUÔN chừa đủ token ở cuối (~1.200–1.800 tokens) xuất trọn các thẻ cuối lượt của Preset hiện hành, bảng HUD (nếu có), <mvu_state> và <lk_choices> trong 1 lượt duy nhất.`
+        : `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Triển khai mạch tự sự giàu chi tiết, khắc họa sâu cảnh vật, nội tâm, nhiều tầng đối thoại và biến cố nối tiếp đạt tầm ${responseLengthTier.wordRangeLabel} (tuyệt đối không kết cảnh sớm ở ~1.500 chữ); đồng thời kiểm soát điểm khép cảnh để LUÔN chừa đủ token ở cuối (~1.200–1.800 tokens) xuất trọn bảng HUD (nếu có), khối [Thế giới song song] ngay dưới HUD, <mvu_state> và <lk_choices> trong 1 lượt duy nhất.`
       : responseLengthTier.tier === 'medium_deep'
-        ? `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Triển khai chiều sâu vừa đủ đạt tầm ${responseLengthTier.wordRangeLabel} với đầy đủ miêu tả không khí, tâm lý, đối thoại nhiều nhịp và diễn biến trọn vẹn trước khi khép cảnh (không kết sớm ở ~1.500 chữ), rồi xuất trọn bảng HUD (nếu có), khối [Thế giới song song] ngay dưới HUD, <mvu_state> và <lk_choices>.`
+        ? isStPresetActive
+          ? `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Triển khai chiều sâu vừa đủ đạt tầm ${responseLengthTier.wordRangeLabel} với đầy đủ miêu tả không khí, tâm lý, đối thoại nhiều nhịp và diễn biến trọn vẹn trước khi khép cảnh (không kết sớm ở ~1.500 chữ), rồi xuất trọn các thẻ cuối lượt của Preset hiện hành, bảng HUD (nếu có), <mvu_state> và <lk_choices>.`
+          : `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Triển khai chiều sâu vừa đủ đạt tầm ${responseLengthTier.wordRangeLabel} với đầy đủ miêu tả không khí, tâm lý, đối thoại nhiều nhịp và diễn biến trọn vẹn trước khi khép cảnh (không kết sớm ở ~1.500 chữ), rồi xuất trọn bảng HUD (nếu có), khối [Thế giới song song] ngay dưới HUD, <mvu_state> và <lk_choices>.`
         : responseLengthTier.tier === 'compact'
-          ? `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Viết gọn nhịp (${responseLengthTier.wordRangeLabel}), tập trung hành động và đối thoại chính rồi xuất trọn bảng HUD (nếu có), khối [Thế giới song song] ngay dưới HUD và thẻ cuối lượt.`
-          : `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Viết cân đối (${responseLengthTier.wordRangeLabel}) với đủ không khí, đối thoại và diễn biến trọn vẹn rồi xuất trọn bảng HUD (nếu có), khối [Thế giới song song] ngay dưới HUD và thẻ cuối lượt.`;
+          ? isStPresetActive
+            ? `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Viết gọn nhịp (${responseLengthTier.wordRangeLabel}), tập trung hành động và đối thoại chính rồi xuất trọn các thẻ cuối lượt của Preset hiện hành và bảng HUD (nếu có).`
+            : `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Viết gọn nhịp (${responseLengthTier.wordRangeLabel}), tập trung hành động và đối thoại chính rồi xuất trọn bảng HUD (nếu có), khối [Thế giới song song] ngay dưới HUD và thẻ cuối lượt.`
+          : isStPresetActive
+            ? `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Viết cân đối (${responseLengthTier.wordRangeLabel}) với đủ không khí, đối thoại và diễn biến trọn vẹn rồi xuất trọn các thẻ cuối lượt của Preset hiện hành và bảng HUD (nếu có).`
+            : `[NHẮC ĐỘ DÀI THEO RESPONSE LENGTH (${responseLengthTier.budgetLabel})]: Viết cân đối (${responseLengthTier.wordRangeLabel}) với đủ không khí, đối thoại và diễn biến trọn vẹn rồi xuất trọn bảng HUD (nếu có), khối [Thế giới song song] ngay dưới HUD và thẻ cuối lượt.`;
   // POST-HISTORY IMMUTABLE ANCHOR (highest LLM recency attention slot on BOTH OpenAI & Gemini):
   // Placed IMMEDIATELY BEFORE the player's newest action message after the 8–10 turn raw history window.
   const combinedEidolonAnchor = [
@@ -4607,7 +4707,12 @@ export function buildMessagesPayload(
   const anchoredUserBody = combinedEidolonAnchor
     ? `${combinedEidolonAnchor}\n\n[HÀNH ĐỘNG MỚI NHẤT CỦA NGƯỜI CHƠI]:\n${rawUserText}`
     : rawUserText;
-  const userText = [anchoredUserBody, tailCutawayRecencyCue, tailLengthCue]
+  const userText = [
+    anchoredUserBody,
+    tailCutawayRecencyCue,
+    tailLengthCue,
+    timelineAnchorLine,
+  ]
     .filter(Boolean)
     .join('\n\n');
   if (hasAttachedImages) {

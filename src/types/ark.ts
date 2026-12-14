@@ -6796,12 +6796,52 @@ export interface SillyTavernPromptItem {
   injectionOrder?: number;
 }
 
+export interface LkPrismMetaBundle {
+  id: string;
+  name: string;
+  desc?: string;
+  icon?: string;
+  tag?: string;
+  enable: string[];
+  disable: string[];
+}
+
+export interface LkPrismMetaTab {
+  id: string;
+  name: string;
+  icon?: string;
+  desc?: string;
+}
+
+export interface LkPrismMetaItem {
+  id: string;
+  tab: string;
+  sec: string;
+  kind: 'toggle' | 'radio' | 'text';
+  name: string;
+  desc?: string;
+  radioGroup?: string;
+  placeholder?: string;
+}
+
+export interface LkPrismMeta {
+  version?: string;
+  title?: string;
+  subtitle?: string;
+  bundles: LkPrismMetaBundle[];
+  tabs: LkPrismMetaTab[];
+  items: LkPrismMetaItem[];
+  emergencyIds?: string[];
+  raw?: Record<string, unknown>;
+}
+
 export interface SillyTavernPresetPack {
   id: string;
   name: string;
   importedAt: string;
   sourceFileName?: string;
   prompts: SillyTavernPromptItem[];
+  lkPrismMeta?: LkPrismMeta;
 }
 
 export interface TawaPreset {
